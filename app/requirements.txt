@@ -1,0 +1,6 @@
+faster-whisper>=1.1,<2
+flask>=3.0,<4
+pillow>=10.3
+imageio-ffmpeg>=0.5.1
+# 4.x still ships the face-detection models (5.0 dropped them)
+opencv-python-headless>=4.8,<5

@@ -1,0 +1,8 @@
+{
+  "version": "2.1.0",
+  "url": "releases/app-2.1.0.zip",
+  "sha256": "cec2bd2edd33643023c0b56980eee432345209eb5f3c236c8a209b5db16ab1e6",
+  "size": 1163836,
+  "notes": "Reel Studio now updates itself. New versions download in the background and install with one click.",
+  "published": "2026-11-30T16:22:03Z"
+}

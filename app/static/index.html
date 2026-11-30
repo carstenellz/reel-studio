@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reel Studio</title>
+<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/editor.css">
+</head>
+<body>
+<header>
+  <div class="brand"><i aria-hidden="true"></i>Reel Studio</div>
+  <button class="ver" id="verBtn" title="Check for updates"></button>
+  <nav class="tabs" role="tablist" aria-label="What to make" id="tabs">
+    <button role="tab" data-tab="reels" aria-selected="true">Reels</button>
+    <button role="tab" data-tab="vlog" aria-selected="false">Vlog</button>
+    <button role="tab" data-tab="carousel" aria-selected="false">Carousel</button>
+  </nav>
+  <div class="spacer"></div>
+  <button class="ghost" id="folderBtn" title="Choose where finished reels are saved">Save to: <span id="folderName">Movies/Reel Studio</span></button>
+  <button class="ghost" id="tourBtn" title="Show the walkthrough again">Tour</button>
+  <button class="ghost" id="quitBtn">Quit</button>
+</header>
+
+<main data-tab="reels" id="main">
+  <section class="stage" aria-label="Preview">
+    <div class="phone"><div class="screen" id="screen">
+      <div class="footage" id="footage"></div>
+      <div class="hook" id="hook" hidden><b id="hookText"></b></div>
+      <div class="head" id="head" hidden></div>
+      <div class="cap pop" id="cap"></div>
+      <div class="handle" id="handle" hidden></div>
+    </div></div>
+    <p id="stageNote">This is how your captions and look will sit on the video.</p>
+  </section>
+
+  <section>
+    <!-- Reels: talking-to-camera clips -->
+    <label class="drop reels-only reel-only" id="drop" for="fileInput">
+      <div>
+        <h1>Drop your raw clips here</h1>
+        <p>Talking-to-camera videos straight off your phone. Add several at once and they edit one after another.</p>
+      </div>
+      <span class="btn cta">Choose videos</span>
+      <input type="file" id="fileInput" accept="video/*,.mov,.mp4,.m4v" multiple hidden>
+    </label>
+
+    <!-- Vlog: voiceover + clips -->
+    <div class="card vlog-only reel-only" id="vlogCard">
+      <h1>Voiceover vlog</h1>
+      <p>Record what you want to say, then add the clips to show. The shots change with your sentences, in the order you add them, with captions and sounds timed to your words.</p>
+      <ol class="steps">
+        <li><span class="n" id="vStep1">1</span><div>
+          <h3>Your voiceover</h3>
+          <div class="filepick"><button class="btn small light" id="voiceBtn">Choose voiceover</button><span class="fname" id="voiceName">Audio or video, e.g. a voice memo</span></div>
+          <input type="file" id="voiceInput" accept="audio/*,video/*,.m4a,.mp3,.wav,.mov,.mp4" hidden>
+        </div></li>
+        <li><span class="n" id="vStep2">2</span><div>
+          <h3>Your clips, in order</h3>
+          <div class="filepick"><button class="btn small light" id="clipsBtn">Add clips</button><span class="fname hint" id="clipsHint">Add as many as you like. Drag files onto the page too.</span></div>
+          <input type="file" id="clipsInput" accept="video/*,.mov,.mp4,.m4v" multiple hidden>
+          <ul class="cliplist" id="clipList"></ul>
+        </div></li>
+        <li><span class="n" id="vStep3">3</span><div>
+          <h3>Make it</h3>
+          <div class="row"><input type="text" id="vlogName" maxlength="60" placeholder="Name (optional), e.g. Saturday market" style="max-width:320px">
+            <button class="btn" id="makeVlog" disabled>Make vlog</button></div>
+          <p class="hint">Uses the style settings below, the same as your reels.</p>
+        </div></li>
+      </ol>
+    </div>
+
+    <div class="presets reel-only" id="presets" aria-label="Saved styles">
+      <span class="lbl">Saved styles</span>
+      <span id="presetChips"></span>
+      <button class="btn small light" id="savePreset" title="Save the caption, editing, look and music settings below under a name">Save current style</button>
+    </div>
+
+    <div class="settings reel-only">
+      <fieldset id="fs-captions">
+        <legend>Captions</legend>
+        <div class="styles" id="styles">
+          <button data-v="pop" class="s-pop" aria-label="Bold pop captions"><span>BIG <em>POP</em></span></button>
+          <button data-v="clean" class="s-clean" aria-label="Clean captions">Clean subtitle</button>
+          <button data-v="boxed" class="s-boxed" aria-label="Boxed captions"><b>Boxed</b></button>
+          <button data-v="none" class="s-none" aria-label="No captions">No captions</button>
+        </div>
+        <div class="row"><label class="lbl" for="font">Font</label>
+          <select id="font"><option>Montserrat</option><option>Anton</option><option>Archivo Black</option><option>DM Sans</option><option>Playfair Display</option><option>Instrument Serif</option></select>
+        </div>
+        <div class="row"><span class="lbl">Highlight</span>
+          <div class="swatches" id="swatches">
+            <button data-v="#FFE14D" style="background:#FFE14D" aria-label="Yellow"></button>
+            <button data-v="#FF5C8A" style="background:#FF5C8A" aria-label="Pink"></button>
+            <button data-v="#7CF29A" style="background:#7CF29A" aria-label="Green"></button>
+            <button data-v="#5CC8FF" style="background:#5CC8FF" aria-label="Blue"></button>
+            <button data-v="#C9A7FF" style="background:#C9A7FF" aria-label="Lilac"></button>
+            <input type="color" id="customColor" aria-label="Custom highlight color">
+          </div>
+        </div>
+        <div class="row"><span class="lbl">Position</span>
+          <div class="seg" id="position"><button data-v="upper">Top</button><button data-v="middle">Middle</button><button data-v="lower">Bottom</button></div>
+        </div>
+        <div class="row"><span class="lbl">Size</span>
+          <div class="seg" id="capsize"><button data-v="s">Small</button><button data-v="m">Medium</button><button data-v="l">Large</button></div>
+        </div>
+        <div class="row"><span class="lbl">Emphasis</span>
+          <div class="seg" id="emphasis"><button data-v="off" title="All words the same size">Off</button><button data-v="words" title="Numbers and strong words come out bigger in your highlight color">Key words</button><button data-v="emoji" title="Key words, plus a matching emoji above some captions">+ emoji</button></div>
+        </div>
+        <div class="sub" id="hookBox">
+          <b>Hook title</b>
+          <div class="stack"><label for="hookInput" class="lbl">Big headline over the first 3 seconds (optional)</label>
+            <input type="text" id="hookInput" maxlength="120" placeholder="e.g. 3 mistakes I made as a new nail tech"></div>
+          <div class="row" style="margin-top:10px"><span class="lbl">Style</span>
+            <div class="seg" id="hookStyle"><button data-v="behind" title="Elegant serif title tucked behind your head">Behind your head</button><button data-v="box" title="Title in a highlight-colored box">Box</button><button data-v="bold" title="Big outlined capitals">Bold</button></div>
+          </div>
+          <div class="row" id="hookFontRow"><label class="lbl" for="hookFont">Title font</label>
+            <select id="hookFont"><option>Instrument Serif</option><option>Instrument Serif Italic</option><option>Playfair Display</option></select>
+          </div>
+        </div>
+      </fieldset>
+
+      <fieldset id="fs-editing">
+        <legend>Editing</legend>
+        <div class="row"><span class="lbl">Pauses</span>
+          <div class="seg" id="cut">
+            <button data-v="off" title="Keep the clip as recorded">Keep all</button>
+            <button data-v="natural" title="Trims long pauses, keeps natural breathing room">Natural</button>
+            <button data-v="tight" title="Removes most dead air">Tight</button>
+            <button data-v="snappy" title="Fast-paced, almost no gaps">Snappy</button>
+          </div>
+        </div>
+        <div class="row"><span class="lbl">Keep under</span>
+          <div class="seg" id="maxLength"><button data-v="0">No limit</button><button data-v="30">30s</button><button data-v="60">1 min</button><button data-v="90">90s</button></div>
+        </div>
+        <label class="toggle"><input type="checkbox" id="retakes"><span>Cut retakes and false starts<small>When you say a line again, only the last take stays.</small></span></label>
+        <label class="toggle"><input type="checkbox" id="fillers"><span>Remove “um” and “uh”<small>Cuts filler sounds out of the video.</small></span></label>
+        <label class="toggle"><input type="checkbox" id="zoom"><span>Punch-in zooms<small>Alternates close and wide framing at cuts so it never feels static.</small></span></label>
+        <label class="toggle"><input type="checkbox" id="sounds"><span>Sound effects<small>A soft whoosh on zooms and a pop on key words, under your voice.</small></span></label>
+        <label class="toggle"><input type="checkbox" id="denoise"><span>Clean up audio<small>Reduces background hiss and evens out loudness for Instagram.</small></span></label>
+        <div class="row"><span class="lbl">Wide clips</span>
+          <div class="seg" id="frame"><button data-v="crop" title="Crop to fill the vertical frame">Fill frame</button><button data-v="blur" title="Show the whole shot over a blurred copy">Blurred sides</button></div>
+        </div>
+        <label class="toggle" id="faceRow"><input type="checkbox" id="face"><span>Keep my face in frame<small>For wide clips: the crop follows you instead of just cutting out the middle.</small></span></label>
+      </fieldset>
+
+      <fieldset id="fs-look">
+        <legend>Look</legend>
+        <div class="looks" id="looks">
+          <button data-v="none"><i></i>Original</button>
+          <button data-v="natural"><i style="filter:contrast(1.05) saturate(1.12)"></i>Natural</button>
+          <button data-v="warm"><i style="filter:sepia(.18) saturate(1.2) contrast(1.05)"></i>Warm</button>
+          <button data-v="bright"><i style="filter:brightness(1.1) contrast(.96) saturate(1.05)"></i>Bright</button>
+          <button data-v="golden"><i style="filter:sepia(.32) saturate(1.35) brightness(1.03)"></i>Golden</button>
+          <button data-v="moody"><i style="filter:contrast(1.15) saturate(.78) brightness(.9) hue-rotate(-8deg)"></i>Moody</button>
+        </div>
+        <p class="hint">iPhone HDR video is converted automatically, so colors don't come out grey on Instagram.</p>
+      </fieldset>
+
+      <fieldset id="fs-extras">
+        <legend>Extras</legend>
+        <div class="music">
+          <button class="btn small light" id="musicBtn">Add background music</button>
+          <span id="musicName"></span>
+          <button class="ghost" id="musicRemove" hidden>Remove</button>
+          <input type="file" id="musicInput" accept="audio/*" hidden>
+        </div>
+        <div class="row" id="musicVolRow" hidden style="margin-top:10px"><label class="lbl" for="musicVol">Music level</label>
+          <input type="range" id="musicVol" min="0.03" max="0.35" step="0.01"></div>
+        <p class="hint">Music gets quieter whenever you talk. Use songs you have the rights to.</p>
+        <div class="stack" style="margin-top:14px"><label for="handleInput" class="lbl">Your @handle on every reel (optional)</label>
+          <input type="text" id="handleInput" maxlength="40" placeholder="@yourname">
+        </div>
+        <div class="stack" style="margin-top:14px"><label for="customWords" class="lbl">Names or words to spell right</label>
+          <input type="text" id="customWords" placeholder="e.g. your name, your business, product names">
+        </div>
+        <div class="row" style="margin-top:12px"><label class="lbl" for="language">Language</label>
+          <select id="language"><option value="en">English</option><option value="auto">Detect automatically</option><option value="es">Spanish</option><option value="fr">French</option><option value="pt">Portuguese</option><option value="de">German</option></select>
+        </div>
+        <p class="hint" id="langHint" hidden>Other languages download a second speech model (about 480 MB) the first time.</p>
+        <div class="row"><span class="lbl">Export</span>
+          <div class="seg" id="quality"><button data-v="standard">Standard</button><button data-v="best" title="Slower export, slightly sharper">Best quality</button></div>
+        </div>
+        <div class="watch" id="watchBox"></div>
+        <button class="linkish" id="resetBtn" title="Put captions, editing and look back to the defaults. Your @handle, music and save folder stay.">Reset style to defaults</button>
+      </fieldset>
+    </div>
+
+    <section class="reels reel-only" id="reels" aria-live="polite">
+      <h2>Your reels <button class="ghost" id="openFolder">Open folder</button></h2>
+      <div id="jobs"><p class="empty">Nothing yet. Drop a clip above and your edited reel shows up here.</p></div>
+    </section>
+
+    <!-- Carousel maker -->
+    <div class="car car-only" id="carousel">
+      <form class="card" id="carForm" autocomplete="off">
+        <h1>Carousel</h1>
+        <p class="hint" style="margin:0">Your words and photos in, finished 4:5 slides out. Uses your highlight color and @handle from the Reels settings.</p>
+        <div class="stack"><label class="lbl" for="carTitle">Cover title</label>
+          <input type="text" id="carTitle" maxlength="140" placeholder="e.g. 5 things I wish I knew before opening my nail studio"></div>
+        <div class="stack"><label class="lbl" for="carSlides">Slides</label>
+          <textarea id="carSlides" rows="11" placeholder="Price for your time
+Most new techs charge for products. Charge for your **skill and time** instead.
+
+Book the next one before they leave
+A client who books on the spot is **3x more likely** to come back."></textarea>
+          <p class="hint">Leave a blank line between slides. A short first line becomes the slide heading. Put **double stars** around words to highlight them.</p></div>
+        <div class="stack"><label class="lbl" for="carCta">Last slide (optional)</label>
+          <input type="text" id="carCta" maxlength="140" placeholder="e.g. Save this for when you need it"></div>
+        <div class="stack"><span class="lbl">Photos (optional)</span>
+          <div class="photos" id="carPhotos"></div>
+          <div><button type="button" class="btn small light" id="carPhotoBtn">Add photos</button>
+            <input type="file" id="carPhotoInput" accept="image/*" multiple hidden></div></div>
+        <div class="row" style="margin:0"><span class="lbl">Background</span>
+          <div class="seg" id="carTheme"><button type="button" data-v="light" aria-pressed="true">Light</button><button type="button" data-v="dark">Dark</button><button type="button" data-v="accent">Highlight color</button></div></div>
+        <div class="row" style="margin:0"><label class="lbl" for="carFont">Title font</label>
+          <select id="carFont"><option>Instrument Serif</option><option>Playfair Display</option><option>Montserrat</option><option>Anton</option><option>Archivo Black</option><option>DM Sans</option></select></div>
+        <div><button class="btn" id="carMake">Make carousel</button></div>
+      </form>
+      <div class="car-result">
+        <div id="carView"><div class="car-empty">Your slides show up here.<br>Write a title and a few slides, then click Make carousel.</div></div>
+        <div class="carlist" id="carList"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="modal" id="modal"><video id="modalVideo" controls playsinline></video></div>
+<div class="modal" id="sheetModal"><div class="sheet" id="sheet" role="dialog" aria-modal="true"></div></div>
+<div class="toast" id="toast" role="status"></div>
+<aside class="update" id="updateBar" role="status" hidden>
+  <div><b id="updateTitle">An update is ready</b><p id="updateNotes"></p></div>
+  <div class="update-actions"><button class="btn small" id="updateLater">Later</button><button class="btn small update-go" id="updateNow">Restart to update</button></div>
+</aside>
+<div class="modal" id="updating" aria-live="polite"><div class="sheet updating"><div class="spin" aria-hidden="true"></div><h2 id="updatingTitle">Updating Reel Studio</h2><p id="updatingText">This takes a few seconds. The page reloads by itself.</p></div></div>
+
+<script src="/static/app.js"></script>
+<script src="/static/editor.js"></script>
+<script src="/static/tour.js"></script>
+</body>
+</html>

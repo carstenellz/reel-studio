@@ -1,0 +1,142 @@
+REEL STUDIO
+Film it, drop it in, get back a finished vertical reel.
+
+- REELS: talking-to-camera clips come back with retakes, false starts,
+  "um"s and long pauses cut out (your voice stays at normal speed),
+  animated captions, a hook title (even tucked behind your head),
+  punch-in zooms, sound effects, a color look, clean audio and
+  3 cover options. Kept under a minute unless you say otherwise.
+- VLOG: a voiceover plus a handful of clips. The shots change with
+  your sentences, in the order you add them, with captions and
+  sounds timed to your words.
+- CAROUSEL: your words and photos in, branded 4:5 slides out.
+
+Everything runs on your Mac. No subscription, nothing uploaded.
+
+
+WHAT YOU NEED
+- A Mac on macOS 12 (Monterey) or newer. Apple Silicon or Intel both work.
+- About 2 GB of free space.
+- Internet for the first launch only (it downloads about 750 MB of tools
+  and the speech model once).
+
+
+FIRST TIME OPENING IT
+1. Drag "Reel Studio" into your Applications folder.
+2. Double-click it. Your Mac will say it can't verify the app, because
+   it isn't from the App Store. Click "Done".
+3. Open System Settings > Privacy & Security, scroll down, and click
+   "Open Anyway" next to the Reel Studio message. Confirm with your
+   password or Touch ID.
+   (On older macOS: right-click the app, choose Open, then Open again.)
+4. A setup page opens in your browser. Leave it for a few minutes;
+   Reel Studio opens in that same tab when it's ready.
+
+After the first time, just double-click it like any other app.
+The first time you open it, a short tour shows you around. Tick
+"Don't show this again" to skip it after that; the Tour button at the
+top brings it back.
+
+
+MAKING A REEL
+1. Pick your caption style, colors and look. The phone on the left
+   shows how it will look. Your choices are remembered.
+2. Drop clips onto the page (or click "Choose videos", or press ⌘O).
+3. Finished reels save to Movies > Reel Studio (change it with "Save to"
+   at the top), each with 3 cover images, a captions file (.srt) and
+   a transcript. You get a Mac notification when everything's done.
+
+On a finished reel:
+- Add to Photos: puts it in the Photos app. With iCloud Photos on, it
+  shows up on your iPhone ready to post. The first time, your Mac asks
+  to let Reel Studio use Photos; click OK.
+- Edit: opens the timeline with a live preview of your clip.
+    Tap a word to cut it, tap again to bring it back.
+    Drag across words to cut a whole run.
+    Double-click a word to fix its spelling.
+    Faded words were cut automatically (ums, retakes); tap to keep one.
+    Drag the yellow handles on the timeline to trim the start and end.
+    Swap captions, font, music or the hook, then press Render once.
+    Space plays and pauses, ⌘Z undoes.
+- Covers: the three cover options. On Instagram choose Edit cover,
+  then "Add from camera roll".
+- More: download, show in Finder, copy what you said (for your post
+  caption), re-render with the style selected now, or remove it.
+
+
+MAKING A VLOG
+Open the Vlog tab. Choose your voiceover (a voice memo is fine), add
+your clips in the order you want them (use the arrows to reorder), and
+click Make vlog. It uses the same style settings as your reels.
+
+
+MAKING A CAROUSEL
+Open the Carousel tab. Write a cover title and your slides, with a
+blank line between slides. A short first line becomes that slide's
+heading, and **double stars** around words highlight them. Add photos
+if you like and choose which slide each goes on. Pick a background and
+title font, then click Make carousel. The slides save to
+Movies > Reel Studio > Carousels. Your highlight color and @handle
+come from the Reels settings.
+
+
+GOOD TO KNOW
+- Saved styles: set things up, click "Save current style" and name it
+  ("Nail tips", "Story time"). One click switches between them. Make as
+  many as you like for different series or pages.
+- Keep under: sets the length goal (1 minute by default). Reel Studio
+  tightens the pauses to fit. If it's still too long, the reel says so;
+  open Edit and tap words to cut more.
+- Hook title styles: "Behind your head" puts a big serif title behind
+  you (it finds you in the frame automatically), "Box" and "Bold" sit
+  in front.
+- Auto-edit folder (under Extras): any video you put in that folder is
+  edited by itself with the selected style, and the original moves to a
+  "Done" folder inside it. Drop a batch in at bedtime, wake up to
+  finished reels. The app stays open while this is on.
+- "Keep my face in frame" follows you when a wide clip is cropped to
+  vertical. iPhone HDR video is converted so colors don't look washed out.
+- Put names and brand words in "Names or words to spell right" so
+  captions get them right the first time.
+- Your reels list is kept between sessions. Originals are kept for two
+  weeks so you can still re-edit; after that the finished reel stays but
+  can't be re-edited.
+- Only add music you have the rights to use.
+- Closing the browser tab is fine. The app quits itself after 30 minutes
+  of not being used (unless the auto-edit folder is on), or click Quit.
+
+
+UPDATES
+Reel Studio updates itself. When a new version is ready, a "Restart to
+update" button appears in the bottom corner (it takes a few seconds). If
+you're away from the app, it installs by itself. You never need to
+download or reinstall it again. Click the version number next to the
+name at the top to check right now.
+
+
+UNINSTALL
+Delete the app, then delete this folder:
+  ~/Library/Application Support/Reel Studio
+(In Finder: Go > Go to Folder..., paste the path above.)
+Your finished reels in Movies > Reel Studio are left alone.
+
+
+IF SOMETHING GOES WRONG
+- Setup failed: check your internet and open the app again; it picks
+  up where it left off.
+- The app won't open at all: in Terminal, run
+    xattr -cr "/Applications/Reel Studio.app"
+  then try again.
+- A reel failed: click Try again. If it keeps failing, export the clip
+  again from Photos (File > Export > Export Unmodified Original).
+- Logs are in ~/Library/Application Support/Reel Studio
+  (setup.log and server.log).
+
+
+CREDITS
+Fonts: Montserrat, Anton, Archivo Black, DM Sans, Instrument Serif,
+Playfair Display (SIL Open Font License; see the fonts folder inside
+the app). Speech recognition: OpenAI Whisper via faster-whisper (MIT).
+Person cut-out: MediaPipe selfie segmentation (Apache 2.0).
+Face detection: OpenCV (Apache 2.0). Video: FFmpeg (GPL) via
+imageio-ffmpeg. Sound effects are original to Reel Studio.
