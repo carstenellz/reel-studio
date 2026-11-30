@@ -24,6 +24,7 @@ If an update doesn't start, the app goes back to the previous version automatica
 | `latest.json` | The version every installed copy checks for |
 | `tools/release.py` | Publishes a new version |
 | `tools/build_mac.py` | Builds `dist/Reel Studio.zip` to send to someone new |
+| `plugin/` | The Claude plugin: learns your editing style from Reel Studio and your Instagram, edits clips your way, writes in your voice |
 
 ## Publishing an update
 

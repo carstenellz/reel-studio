@@ -337,6 +337,7 @@ function jobHTML(j) {
       <button class="btn small" data-act="photos" title="Adds the reel to the Photos app; with iCloud Photos it shows up on your iPhone">Add to Photos</button>
       ${canEditor ? `<button class="btn small light" data-act="editor" title="Timeline with a live preview: tap words to cut, drag to trim">Edit</button>` : ""}
       ${j.result && j.result.covers > 1 ? `<button class="btn small light" data-act="covers">Covers</button>` : ""}
+      ${j.post_caption ? `<button class="btn small light" data-act="caption" title="${esc(j.post_caption.slice(0, 200))}">Copy caption</button>` : ""}
       <details class="more"><summary class="btn small light" aria-label="More actions for ${esc(j.name)}">More</summary><div class="menu">
         <a href="/media/${j.id}?download=1&v=${v}">Download video</a>
         <button data-act="reveal">Show in Finder</button>
@@ -407,6 +408,7 @@ $("#jobs").addEventListener("click", async (e) => {
     if (act === "covers") return openCovers(j);
     if (act === "editor") return window.openEditor && openEditor(j);
     if (act === "report") return sendReport();
+    if (act === "caption") { navigator.clipboard.writeText(j.post_caption || "").then(() => toast("Caption copied. Paste it into Instagram."), () => toast("Couldn't copy. Select the text in the caption file instead.")); return; }
     if (act === "cancel") await api(`/api/jobs/${id}/cancel`, { method: "POST" });
     if (act === "remove") await api(`/api/jobs/${id}`, { method: "DELETE" });
     if (act === "rerender") { await api(`/api/jobs/${id}/rerender`, { method: "POST", body: JSON.stringify({ settings: S }) }); toast("Re-editing with your current style…"); }

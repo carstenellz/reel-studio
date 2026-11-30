@@ -161,6 +161,7 @@ def public(job):
     j["auto"] = job.get("owned") is False
     j["max_length"] = (job.get("settings") or {}).get("max_length", 0)
     j["clips_count"] = len(job.get("parts") or [])
+    j["post_caption"] = job.get("post_caption") or ""
     return j
 
 
@@ -175,7 +176,7 @@ def sources_exist(job):
 
 SAVED_FIELDS = ("id", "kind", "name", "src", "clips", "owned", "watch", "settings", "status", "stage", "progress",
                 "error", "created", "finished", "elapsed", "result", "words", "edited_text", "edits", "fixed",
-                "parts", "canvas", "src_duration", "arranged", "my_covers", "overlays")
+                "parts", "canvas", "src_duration", "arranged", "my_covers", "overlays", "post_caption")
 
 
 def save_jobs():
@@ -441,6 +442,10 @@ def get_settings():
 @app.post("/api/settings")
 def post_settings():
     s = clean_settings(request.get_json(force=True, silent=True) or {})
+    prev = load_settings()
+    changed = {k: [prev.get(k), s.get(k)] for k in STYLE_KEYS if prev.get(k) != s.get(k) and k != "music_path"}
+    if changed:
+        learn("settings", changed=changed)
     save_settings(s)
     return jsonify(s)
 
@@ -603,6 +608,7 @@ def add_to_photos(jid):
         paths = [r.get("output")] if r.get("output") and os.path.exists(r["output"]) else []
     if not paths:
         abort(404)
+    learn("added_to_photos", reel=job["name"], what=request.args.get("what") or "video")
     return _import_to_photos(paths)
 
 
@@ -1042,6 +1048,239 @@ def cover_delete(jid, i):
     return jsonify(public(job))
 
 
+# ---------------------------------------------------------------- learning (for the Claude plugin)
+# Every choice made in the editor is noted in learning.jsonl on this Mac, so Claude (with the Reel Studio
+# plugin, on the person's own Claude account) can learn how they like their reels. Nothing leaves the Mac
+# unless Claude reads it.
+
+LEARN_FILE = os.path.join(HOME, "learning.jsonl")
+PROFILE_FILE = os.path.join(HOME, "style_profile.json")
+LEARN_MAX_BYTES = 4_000_000
+
+
+def learn(kind, **data):
+    try:
+        if os.path.exists(LEARN_FILE) and os.path.getsize(LEARN_FILE) > LEARN_MAX_BYTES:
+            with open(LEARN_FILE, encoding="utf-8") as f:
+                keep = f.readlines()[-3000:]
+            with open(LEARN_FILE, "w", encoding="utf-8") as f:
+                f.writelines(keep)
+        with open(LEARN_FILE, "a", encoding="utf-8") as f:
+            f.write(json.dumps(dict(t=time.strftime("%Y-%m-%dT%H:%M:%S"), kind=kind, **data), ensure_ascii=False) + "\n")
+    except Exception as e:
+        log(f"learning note failed: {e!r}")
+
+
+def _ctx(words, i, n=4):
+    """The words around word i, with it in [brackets]."""
+    a, b = max(0, i - n), min(len(words), i + n + 1)
+    return " ".join((f"[{words[k].text.strip()}]" if k == i else words[k].text.strip()) for k in range(a, b))
+
+
+def learn_from_edit(job, before_settings, edits, fixed, overlays):
+    """What someone changed in the editor, compared with what Reel Studio did by itself."""
+    try:
+        ws = job_words(job)
+        auto = engine.drop_mask(ws, engine.settings_with_defaults(job.get("settings") or {}), None)
+        kept_back = [dict(word=ws[i].text.strip(), auto_reason=auto[i], context=_ctx(ws, i))
+                     for i in edits.get("keep", []) if i < len(ws) and auto[i]]
+        cut_by_hand = [dict(word=ws[i].text.strip(), context=_ctx(ws, i))
+                       for i in edits.get("drop", []) if i < len(ws) and not auto[i]]
+        old = job.get("words") or []
+        spelling = [dict(heard=old[int(k)][0].strip(), fixed_to=v) for k, v in (fixed or {}).items()
+                    if int(k) < len(old) and old[int(k)][0].strip() != v.strip()]
+        after = job.get("settings") or {}
+        changed = {k: [before_settings.get(k), after.get(k)] for k in STYLE_KEYS + ("hook_text",)
+                   if before_settings.get(k) != after.get(k)}
+        D = job.get("src_duration") or (job.get("result") or {}).get("source_duration") or 0
+        trim = edits.get("trim")
+        ovl = [dict(kind=o["kind"], text=o.get("text"), emoji=o.get("emoji"), style=o.get("style"), color=o.get("color"),
+                    anim=o["anim"], size=round(o["size"]), x=round(o["x"], 2), y=round(o["y"], 2), rot=round(o["rot"]),
+                    shows_for=o["dur"]) for o in overlays or []]
+        learn("editor", reel=job["name"], words_total=len(ws), kept_back=kept_back, cut_by_hand=cut_by_hand,
+              spelling=spelling, settings_changed=changed, hook_text=after.get("hook_text") or "",
+              trimmed_start=round(trim[0], 2) if trim else 0, trimmed_end=round(D - trim[1], 2) if trim and D else 0,
+              overlays=ovl, clips=len(job.get("parts") or []) or None)
+    except Exception as e:
+        log(f"couldn't note editor changes: {e!r}")
+
+
+@app.get("/api/learning")
+def learning_log():
+    """Recent learning notes, newest last. ?limit=200"""
+    try:
+        limit = max(1, min(2000, int(request.args.get("limit", 300))))
+    except ValueError:
+        limit = 300
+    try:
+        with open(LEARN_FILE, encoding="utf-8") as f:
+            lines = f.readlines()[-limit:]
+    except OSError:
+        lines = []
+    events = []
+    for ln in lines:
+        try:
+            events.append(json.loads(ln))
+        except ValueError:
+            pass
+    counts = {}
+    for e in events:
+        counts[e.get("kind")] = counts.get(e.get("kind"), 0) + 1
+    return jsonify(events=events, counts=counts, total=len(events))
+
+
+@app.get("/api/profile")
+def get_profile():
+    try:
+        with open(PROFILE_FILE, encoding="utf-8") as f:
+            p = json.load(f)
+    except (OSError, ValueError):
+        p = {}
+    return jsonify(dict(notes=p.get("notes", ""), settings=p.get("settings", {}), updated=p.get("updated"),
+                        history=p.get("history", [])[-10:], current_defaults={k: load_settings().get(k) for k in STYLE_KEYS}))
+
+
+@app.post("/api/profile")
+def save_profile():
+    """Claude's write-up of someone's style (notes, in plain words) plus the settings it implies.
+    The settings become Reel Studio's defaults straight away."""
+    body = request.get_json(force=True, silent=True) or {}
+    try:
+        with open(PROFILE_FILE, encoding="utf-8") as f:
+            p = json.load(f)
+    except (OSError, ValueError):
+        p = {}
+    notes = str(body.get("notes", p.get("notes", "")))[:30000]
+    wanted = {k: v for k, v in (body.get("settings") or {}).items()
+              if k in STYLE_KEYS + ("custom_words",) and k not in ("music_path", "music_name")}
+    s = load_settings()
+    before = {k: s.get(k) for k in wanted}
+    s.update(wanted)
+    s = clean_settings(s)
+    applied = {k: s.get(k) for k in wanted}
+    if body.get("apply", True):
+        save_settings(s)
+    hist = p.get("history", [])
+    hist.append(dict(t=time.strftime("%Y-%m-%dT%H:%M:%S"), why=str(body.get("why", ""))[:500],
+                     changed={k: [before.get(k), applied[k]] for k in applied if before.get(k) != applied[k]}))
+    p = dict(notes=notes, settings=dict(p.get("settings", {}), **applied), updated=time.strftime("%Y-%m-%dT%H:%M:%S"),
+             history=hist[-50:])
+    tmp = PROFILE_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(p, f, indent=1, ensure_ascii=False)
+    os.replace(tmp, PROFILE_FILE)
+    learn("profile_saved", changed=hist[-1]["changed"])
+    return jsonify(dict(ok=True, applied=applied, profile=p))
+
+
+@app.post("/api/jobs/from-path")
+def job_from_path():
+    """Start a reel from a video file already on this Mac (used by the Claude plugin)."""
+    body = request.get_json(force=True, silent=True) or {}
+    paths = [os.path.expanduser(str(p_)) for p_ in (body.get("paths") or ([body["path"]] if body.get("path") else []))]
+    if not paths:
+        return jsonify(error="Give the path of a video on this Mac."), 400
+    for p_ in paths:
+        if not os.path.isfile(p_):
+            return jsonify(error=f"Couldn't find {p_}."), 404
+        if os.path.splitext(p_)[1].lower() not in VIDEO_EXTS:
+            return jsonify(error=f"{os.path.basename(p_)} isn't a video Reel Studio can edit."), 400
+    s = load_settings()
+    s.update({k: v for k, v in (body.get("settings") or {}).items() if k in STYLE_KEYS + ("hook_text",)})
+    if "hook_text" in body:
+        s["hook_text"] = str(body.get("hook_text") or "")
+    s = clean_settings(s)
+    name = (str(body.get("name") or "").strip()[:60]) or None
+    if len(paths) > 1:  # several clips -> one reel
+        jid = uuid.uuid4().hex[:10]
+        parts = [dict(id=f"p{k:02d}", name=os.path.splitext(os.path.basename(p_))[0][:60], src=p_, norm=None, dur=0.0,
+                      words=None, edits={"drop": [], "keep": [], "fixed": {}}) for k, p_ in enumerate(paths)]
+        job = add_job(os.path.join(UPLOADS, f"{jid}_joined.mp4"), s, jid=jid, kind="reel", save=False, owned=False,
+                      name=name or f"{parts[0]['name']} + {len(parts) - 1} more")
+        job["parts"] = parts
+    else:
+        job = add_job(paths[0], s, name=name, owned=False, save=False)
+    if body.get("overlays"):
+        job["overlays"] = clean_overlays(body.get("overlays"))
+    save_jobs()
+    return jsonify(public(job))
+
+
+@app.get("/api/jobs/<jid>/detail")
+def job_detail(jid):
+    """Everything about one reel that helps Claude look at it: transcript with timings, what was cut and why,
+    settings, overlays, files."""
+    job = jobs.get(jid) or abort(404)
+    out = dict(public(job), settings=job.get("settings"), overlays=job.get("overlays") or [],
+               post_caption=job.get("post_caption"), edits=job.get("edits"))
+    if job.get("words"):
+        ws = job_words(job)
+        plan = engine.drop_mask(ws, engine.settings_with_defaults(job.get("settings") or {}), job.get("edits"))
+        out["words"] = [[w.text.strip(), round(w.s, 2), round(w.e, 2), plan[i]] for i, w in enumerate(ws)]
+    r = job.get("result") or {}
+    out["files"] = dict(video=r.get("output"), covers=all_covers(job), srt=r.get("srt"))
+    return jsonify(out)
+
+
+@app.get("/api/jobs/<jid>/frame")
+def job_frame(jid):
+    """A still from the finished reel (?t=seconds), or from the original clip (?source=1), as a JPEG."""
+    job = jobs.get(jid) or abort(404)
+    path = job.get("src") if request.args.get("source") else (job.get("result") or {}).get("output")
+    if not path or not os.path.exists(path):
+        abort(404)
+    try:
+        t = max(0.0, float(request.args.get("t", 0)))
+    except ValueError:
+        t = 0.0
+    r = subprocess.run([engine.ffmpeg(), "-v", "error", "-ss", f"{t:.2f}", "-i", path, "-frames:v", "1", "-vf", "scale=-2:960",
+                        "-q:v", "4", "-f", "image2pipe", "-vcodec", "mjpeg", "-"], capture_output=True)
+    if r.returncode != 0 or not r.stdout:
+        abort(404)
+    return app.response_class(r.stdout, mimetype="image/jpeg")
+
+
+@app.post("/api/jobs/<jid>/apply")
+def job_apply(jid):
+    """Change a finished reel (hook, text & stickers, style, cuts) and edit it again. Used by the Claude plugin."""
+    job = jobs.get(jid) or abort(404)
+    if job["status"] in ("queued", "working"):
+        return jsonify(error="This reel is already being edited."), 409
+    if not sources_exist(job):
+        return jsonify(error="The original clip for this reel has been cleared."), 409
+    body = request.get_json(force=True, silent=True) or {}
+    settings = dict(job.get("settings") or {})
+    settings.update({k: v for k, v in (body.get("settings") or {}).items() if k in STYLE_KEYS + ("hook_text",)})
+    if "hook_text" in body:
+        settings["hook_text"] = str(body.get("hook_text") or "")
+    if "overlays" in body:
+        job["overlays"] = clean_overlays(body.get("overlays"))
+    if "edits" in body or "fixed" in body:
+        edits, fixed = _clean_edits(dict(edits=body.get("edits") or job.get("edits") or {}, fixed=body.get("fixed", job.get("fixed") or {})))
+        job.update(edits=edits, fixed=fixed)
+    job.update(settings=clean_settings(settings), edited_text=None, status="queued", stage="Waiting in line",
+               progress=0.0, error=None, cancel=threading.Event())
+    q.put(jid)
+    save_jobs()
+    return jsonify(public(job))
+
+
+@app.post("/api/jobs/<jid>/caption")
+def job_caption(jid):
+    """Save the Instagram caption for a reel (shown in the app with a Copy button, and saved next to the video)."""
+    job = jobs.get(jid) or abort(404)
+    text = str((request.get_json(force=True, silent=True) or {}).get("text") or "").strip()[:2200]
+    job["post_caption"] = text
+    out = (job.get("result") or {}).get("output")
+    path = None
+    if out and os.path.isdir(os.path.dirname(out)) and text:
+        path = os.path.splitext(out)[0].replace(" - reel", "") + " - caption.txt"
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text + "\n")
+    save_jobs()
+    return jsonify(dict(public(job), caption_file=path))
+
+
 @app.get("/api/jobs")
 def list_jobs():
     return jsonify([public(jobs[i]) for i in order if i in jobs])
@@ -1159,11 +1398,14 @@ def render_edits(jid):
         return jsonify(error="The original clip for this reel has been cleared. Drop it in again to re-edit."), 409
     body = request.get_json(force=True, silent=True) or {}
     edits, fixed = _clean_edits(body)
-    settings = dict(job.get("settings") or {})
+    before = dict(job.get("settings") or {})
+    settings = dict(before)
     settings.update({k: v for k, v in (body.get("settings") or {}).items() if k in STYLE_KEYS + ("hook_text",)})
     if "overlays" in body:
         job["overlays"] = clean_overlays(body.get("overlays"))
-    job.update(settings=clean_settings(settings), edits=edits, fixed=fixed, edited_text=None,
+    job.update(settings=clean_settings(settings))
+    learn_from_edit(job, before, edits, fixed, job.get("overlays"))
+    job.update(edits=edits, fixed=fixed, edited_text=None,
                status="queued", stage="Waiting in line", progress=0.0, error=None, cancel=threading.Event())
     q.put(jid)
     save_jobs()
@@ -1228,6 +1470,10 @@ def media(jid):
             "cover": covers[ci] if ci < len(covers) else None}.get(kind)
     if not path or not os.path.exists(path):
         abort(404)
+    if request.args.get("download"):
+        made = len((r.get("covers") or []))
+        learn("downloaded", reel=job["name"], what=kind, cover=(ci + 1 if kind == "cover" else None),
+              cover_kind=("made" if ci < made else "own") if kind == "cover" else None)
     return send_file(path, conditional=True, as_attachment=bool(request.args.get("download")),
                      download_name=os.path.basename(path))
 

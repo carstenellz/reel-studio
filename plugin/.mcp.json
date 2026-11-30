@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "reel-studio": {
+      "command": "/bin/bash",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/server/run.sh"]
+    }
+  }
+}

@@ -1,5 +1,8 @@
 # Changes
 
+## 2.5.0 (2026-11-30)
+Works with the new Reel Studio plugin for Claude: Reel Studio now notes the choices you make in the editor (on this Mac only) so Claude can learn your style. Reels can also have a saved Instagram caption with a Copy caption button.
+
 ## 2.4.0 (2026-11-30)
 Tighter edits: ums, pauses and breaths now really get cut, by listening to the sound itself. Bigger punch-in zooms and sound effects you can actually hear. New in the editor: moving text and stickers. Covers: five options, plus pick any frame or upload your own.
 

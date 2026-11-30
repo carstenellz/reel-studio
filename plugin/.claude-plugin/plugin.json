@@ -1,0 +1,8 @@
+{
+  "name": "reel-studio",
+  "version": "0.1.0",
+  "description": "Connects Claude to the Reel Studio Mac app: learns how you edit your reels, edits new clips your way, and writes hooks, on-screen text and Instagram captions in your voice.",
+  "author": { "name": "Carsten Ellsworth" },
+  "homepage": "https://github.com/carstenellz/reel-studio",
+  "keywords": ["reels", "instagram", "video", "editing", "captions"]
+}
