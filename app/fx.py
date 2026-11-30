@@ -121,7 +121,9 @@ def _load(name):
         return data.reshape(-1, w.getnchannels())
 
 
-LEVELS = {"whoosh": 0.20, "pop": 0.30, "ding": 0.16, "rise": 0.26}
+# how loud each sound sits against the voice, in dB (0 = as loud as the voice). Set against the voice itself,
+# so they're clearly there whether someone films loud or quiet.
+LEVELS = {"whoosh": 1.0, "pop": 2.0, "ding": -1.0, "rise": -2.0}
 
 
 def sound_events(duration, zoom_iv, chunks, has_hook, shots=False):
@@ -149,14 +151,20 @@ def sound_events(duration, zoom_iv, chunks, has_hook, shots=False):
     return sorted(e for e in ev if e[0] < duration - 0.2)
 
 
-def build_sfx_track(events, duration, out):
+def build_sfx_track(events, duration, out, voice_level=0.1):
+    """voice_level: the voice's typical loudness (RMS, 0..1) in the reel the sounds go under."""
     import numpy as np
     n = int(duration * SR) + SR
     track = np.zeros((n, 2), np.float32)
     cache = {}
     for t, name in events:
         if name not in cache:
-            cache[name] = _load(name) * LEVELS.get(name, 0.2)
+            snd = _load(name)
+            body = np.abs(snd).max(axis=1)
+            loud = snd[body > body.max() * 0.25]  # the audible part, not the fade tails
+            rms = float(np.sqrt((loud ** 2).mean())) if len(loud) else 0.1
+            gain = voice_level * 10 ** (LEVELS.get(name, -8.0) / 20) / max(rms, 1e-4)
+            cache[name] = snd * min(gain, 0.95 / max(float(np.abs(snd).max()), 1e-4))
         snd = cache[name]
         i = int(t * SR)
         j = min(n, i + len(snd))
@@ -275,45 +283,78 @@ def _shade(img, top=True, bottom=False):
     return out
 
 
+def styled_cover(img, title, style, s):
+    """One 1080x1920 cover from a frame: plain, or with the title in one of the hook looks."""
+    img = img.convert("RGB").resize((W, H))
+    if not title or style == "plain":
+        return img
+    if style == "behind":
+        res = _behind_cover(img, title, s.get("hook_font") or "Instrument Serif")
+        if res is None:
+            res = _shade(img)
+            res.alpha_composite(cap.render_hook_serif(title, s.get("hook_font") or "Instrument Serif", shadow=True),
+                                (0, int(H * 0.14)))
+    elif style == "box":
+        res = img.convert("RGBA")
+        res.alpha_composite(cap.render_hook(title, s["caption_font"], s["accent"]), (0, int(H * 0.16)))
+    else:
+        res = _shade(img, top=False, bottom=True)
+        b = cap.render_hook_bold(title, s["caption_font"], s["accent"])
+        res.alpha_composite(b, (0, int(H * 0.60 - b.height / 2)))
+    return res.convert("RGB")
+
+
+def fit_vertical(img):
+    """Any photo or frame -> 9:16, keeping the face in the picture when it has to crop the sides."""
+    w, h = img.size
+    target = W / H
+    if abs(w / h - target) < 0.01:
+        return img.resize((W, H))
+    if w / h > target:  # too wide: crop the sides, centred on the biggest face if there is one
+        nw = int(h * target)
+        cx = w / 2
+        try:
+            import numpy as np
+            _, face = engine._cascade()
+            if face is not None:
+                k = 640 / max(w, h)
+                g = np.array(img.convert("L").resize((int(w * k), int(h * k))))
+                faces = face.detectMultiScale(g, 1.1, 6, minSize=(30, 30))
+                if len(faces):
+                    x, y, fw, fh = max(faces, key=lambda f: f[2] * f[3])
+                    cx = (x + fw / 2) / k
+        except Exception:
+            pass
+        left = int(max(0, min(w - nw, cx - nw / 2)))
+        img = img.crop((left, 0, left + nw, h))
+    else:  # too tall: crop top and bottom, leaning towards the top where faces usually are
+        nh = int(w / target)
+        top = int((h - nh) * 0.35)
+        img = img.crop((0, top, w, top + nh))
+    return img.resize((W, H))
+
+
+COVER_COUNT = 5
+
+
 def make_covers(video, duration, title, s, paths, work, cancel=None, on_progress=None):
-    """Three cover options with different title treatments. Returns the saved paths."""
-    times = _pick_times(video, duration, 3, cancel)
-    if not title:  # nothing to write on them: still offer three good frames
-        out = []
-        for t, path in zip(times, paths):
-            img = _frame(video, t)
-            if img is not None:
-                img.resize((W, H)).save(path, quality=92)
-                out.append(path)
-        return out
-    if on_progress:
-        on_progress(0.5)
-    out = []
+    """Five cover options from different moments, with different title treatments. Returns the saved paths."""
+    k = min(COVER_COUNT, len(paths))
+    times = _pick_times(video, duration, k, cancel)
     styles = ["behind", "box", "bold"]
-    # lead with the style the person picked for their hook
     pref = s.get("hook_style", "behind")
     styles.sort(key=lambda x: x != pref)
-    for k, (t, style, path) in enumerate(zip(times, styles, paths)):
+    # lead with the person's own hook look, then the others, then a clean frame and their look again
+    styles = (styles + ["plain", pref])[:k] if title else ["plain"] * k
+    if on_progress:
+        on_progress(0.4)
+    out = []
+    for i, (t, style, path) in enumerate(zip(times, styles, paths)):
         img = _frame(video, t)
         if img is None:
             continue
-        img = img.resize((W, H))
-        res = None
-        if style == "behind":
-            res = _behind_cover(img, title, s.get("hook_font") or "Instrument Serif")
-            if res is None:
-                res = _shade(img)
-                res.alpha_composite(cap.render_hook_serif(title, s.get("hook_font") or "Instrument Serif", shadow=True),
-                                    (0, int(H * 0.12)))
-        elif style == "box":
-            res = img.convert("RGBA")
-            res.alpha_composite(cap.render_hook(title, s["caption_font"], s["accent"]), (0, int(H * 0.16)))
-        else:
-            res = _shade(img, top=False, bottom=True)
-            b = cap.render_hook_bold(title, s["caption_font"], s["accent"])
-            res.alpha_composite(b, (0, int(H * 0.60 - b.height / 2)))
-        res.convert("RGB").save(path, quality=92)
+        styled_cover(img, title, style, s).save(path, quality=92)
         out.append(path)
         if on_progress:
-            on_progress(0.5 + 0.5 * (k + 1) / 3)
+            on_progress(0.4 + 0.6 * (i + 1) / k)
     return out

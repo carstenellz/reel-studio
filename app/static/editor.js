@@ -22,13 +22,14 @@
       fixed: Object.assign({}, data.fixed || {}), settings: Object.assign({}, data.settings), music,
       pending: null, drag: null, lastClick: -1,
       parts: data.parts || null, arranged: data.arranged || 0, busy: false,
+      overlays: (data.overlays || []).map((o) => Object.assign({}, o)), selOv: null,
     };
     build();
   };
 
   function snapshot() {
     return { drop: [...E.edits.drop], keep: [...E.edits.keep], trim: E.edits.trim ? [...E.edits.trim] : null,
-             fixed: Object.assign({}, E.fixed), why: [...E.why] };
+             fixed: Object.assign({}, E.fixed), why: [...E.why], overlays: E.overlays.map((o) => Object.assign({}, o)) };
   }
   function pushHistory() { E.history.push(snapshot()); if (E.history.length > 80) E.history.shift(); E.dirty = true; $("#edUndo").disabled = false; }
 
@@ -53,6 +54,7 @@
             <div class="ed-busy" id="edBusy" hidden><div class="spin" aria-hidden="true"></div><span>Rearranging clips…</span></div>
             <div class="hook" id="edHook" hidden><b></b></div>
             <div class="cap" id="edCap"></div>
+            <div class="ed-ovl" id="edOvl"></div>
             ${window.SAFE_ZONE_HTML || ""}
           </div>
           <div class="ed-play"><button class="btn small" id="edPlay">Play</button><span id="edTime">0:00</span></div>
@@ -63,6 +65,13 @@
           ${E.parts ? `<p class="hint clips-hint">Each color is a different clip. Drag the clips along the bottom to change their order, or press × to leave one out.</p>` : ""}
           <p class="hint">Tap a word to cut it, and tap again to bring it back. Drag across words to cut a whole run. Double-click a word to fix its spelling. Faded words were cut for you (ums, retakes); tap one to keep it.</p>
           <div class="ed-words" id="edWords" tabindex="0" aria-label="Transcript"></div>
+          <div class="ed-ovtools">
+            <span class="lbl">Text &amp; stickers</span>
+            <button class="btn small light" id="edAddText">+ Text</button>
+            <button class="btn small light" id="edAddSticker">+ Sticker</button>
+            <span class="hint">Added at the playhead. Drag them on the video; drag the corners to resize or turn.</span>
+          </div>
+          <div class="ed-insp" id="edOvInsp" hidden></div>
           <div class="ed-quick">
             <label>Captions <span class="seg" id="edCapStyle"><button data-v="pop">Pop</button><button data-v="clean">Clean</button><button data-v="boxed">Boxed</button><button data-v="none">None</button></span></label>
             <label>Font <select id="edFont">${["Montserrat", "Anton", "Archivo Black", "DM Sans", "Playfair Display", "Instrument Serif"].map((f) => `<option ${f === s.caption_font ? "selected" : ""}>${f}</option>`).join("")}</select></label>
@@ -73,6 +82,7 @@
       </div>
       <div class="ed-tl">
         ${E.parts ? `<div class="ed-clips-row"><div class="ed-clips" id="edClips" role="list" aria-label="Clips in order. Drag to reorder, or focus one and use the arrow keys."></div><div class="ed-off" id="edOff"></div></div>` : ""}
+        <div class="ed-ovlane" id="edOvLane" hidden aria-label="Text and stickers in time"></div>
         <div class="ed-track" id="edTrack" aria-label="Timeline. Drag the yellow handles to trim the start and end."></div>
         <div class="ed-tl-labels"><span id="edTlStart">0:00</span><span>Drag the yellow handles to trim the start and end. Click to jump.</span><span id="edTlEnd"></span></div>
       </div>
@@ -111,7 +121,14 @@
       $("#edOff").addEventListener("click", onClipClick);
       renderClips();
     }
-    syncQuick(); setMusic(); renderWords(); renderTimeline(); updateLen(); frame();
+    $(".ed-phone").addEventListener("pointerdown", onOvDown);
+    $("#edOvLane").addEventListener("pointerdown", onLaneDown);
+    $("#edAddText").addEventListener("click", () => addOverlay({ kind: "text", text: "Your text", style: "pill", color: E.settings.accent || "#FFE14D", font: "Montserrat", x: 0.5, y: 0.32, size: 84 }));
+    const pick = (em) => addOverlay({ kind: "sticker", emoji: em, x: 0.74, y: 0.3, size: 200 });
+    pick.word = (w) => addOverlay({ kind: "text", text: w, style: "pill", color: E.settings.accent || "#FFE14D", font: "Montserrat", x: 0.5, y: 0.3, size: 80 });
+    $("#edAddSticker").addEventListener("click", (e) => openStickerPicker(e.currentTarget, pick));
+    window.addEventListener("resize", renderOverlays);
+    syncQuick(); setMusic(); renderWords(); renderTimeline(); updateLen(); frame(); renderOvLane();
     $("#edPlay").focus();
   }
 
@@ -309,6 +326,7 @@
     $$("#edWords .now").forEach((x) => x.classList.remove("now"));
     if (now >= 0 && !E.why[now]) $(`#edWords [data-i="${now}"]`)?.classList.add("now");
     drawCap(t);
+    renderOverlays();
     if (E.parts) {
       const cur = onClips().find((p) => t >= p.start - 0.001 && t < p.end);
       $$("#edClips .clip").forEach((c) => c.classList.toggle("playing", !!cur && c.dataset.id === cur.id));
@@ -369,6 +387,7 @@
       h.setAttribute("aria-valuetext", fmt(t));
     }
     $("#edTlStart").textContent = fmt(ta); $("#edTlEnd").textContent = fmt(tb);
+    renderOvLane();
   }
   function onTrackDown(e) {
     const tr = $("#edTrack"), r = tr.getBoundingClientRect();
@@ -402,6 +421,205 @@
       else if (!out && E.why[i] === "trim") { E.why[i] = E.edits.drop.has(i) ? "you" : ""; refreshWord(i); }
     });
     updateTimelineFromLocal();
+  }
+
+  // ---------- text & stickers (pinned to a moment of the clip, rendered on top of everything)
+  const STICKERS = ["🔥", "😂", "😍", "🤯", "😱", "🥹", "🫶", "❤️", "💯", "✨", "🎉", "👀", "👉", "👇", "👆", "✅", "❌", "⭐", "💡", "📌",
+    "🙌", "👏", "💅", "💸", "📈", "🚀", "⚡", "🎯", "🤔", "😴", "🙈", "💀", "😎", "🥳", "🤍", "💖", "🌸", "☕", "📸", "🛒"];
+  const WORD_STICKERS = ["WAIT FOR IT", "PART 2", "SAVE THIS", "LINK IN BIO", "NEW", "TIP", "STORYTIME", "POV:"];
+  const OV_COLORS = ["#FFE14D", "#FFFFFF", "#FF5FA2", "#4DA3FF", "#3DDC84", "#FF5A4D", "#21172F"];
+  const ANIMS = [["pop", "Pop"], ["slide", "Slide up"], ["fade", "Fade"], ["bounce", "Bounce"], ["none", "None"]];
+  const TSTYLES = [["pill", "Pill"], ["outline", "Outline"], ["accent", "Color"], ["clean", "Clean"]];
+  const ovId = () => Math.random().toString(36).slice(2, 10);
+
+  function srcFromEdited(o) {  // edited-timeline seconds -> original clip seconds
+    let acc = 0;
+    for (const [a, b] of E.segs) { if (o <= acc + (b - a)) return a + (o - acc); acc += b - a; }
+    return E.segs.length ? E.segs[E.segs.length - 1][1] : 0;
+  }
+  function ovWindow(o) { const t0 = editedTime(o.at); return [t0, t0 + o.dur]; }
+  function nowSrc() {
+    const t = $("#edVideo").currentTime || 0;
+    if (segAt(t) >= 0) return t;
+    const next = E.segs.find(([a]) => a > t);
+    return next ? next[0] : firstKept();
+  }
+  function addOverlay(o) {
+    pushHistory();
+    const item = Object.assign({ id: ovId(), at: nowSrc(), dur: 2.5, anim: "pop", rot: 0 }, o);
+    E.overlays.push(item); E.selOv = item.id;
+    renderOverlays(); renderInspector(); renderOvLane();
+  }
+  function selected() { return E.overlays.find((o) => o.id === E.selOv) || null; }
+
+  function renderOverlays() {
+    const box = $("#edOvl"); if (!box) return;
+    const ph = $(".ed-phone"), k = ph.clientWidth / 1080;
+    const tOut = editedTime($("#edVideo").currentTime || 0);
+    const seen = new Set();
+    for (const o of E.overlays) {
+      seen.add(o.id);
+      let n = box.querySelector(`[data-ov="${o.id}"]`);
+      if (!n) {
+        n = document.createElement("div"); n.dataset.ov = o.id;
+        n.innerHTML = `<div class="ov-body"></div><span class="ov-h ov-size" title="Drag to resize"></span><span class="ov-h ov-rot" title="Drag to turn"></span>`;
+        box.appendChild(n);
+      }
+      const [t0, t1] = ovWindow(o);
+      const on = tOut >= t0 - 0.001 && tOut < t1;
+      const sel = o.id === E.selOv;
+      if (on && !n.classList.contains("on") && !$("#edVideo").paused) {  // play the entrance as it appears
+        n.classList.remove("enter"); void n.offsetWidth; n.classList.add("enter");
+      }
+      n.className = `ov ${o.kind} ${o.kind === "text" ? o.style : ""} anim-${o.anim}` + (on ? " on" : "") + (sel ? " sel" : "") + (n.classList.contains("enter") ? " enter" : "");
+      n.hidden = !(on || sel);
+      n.style.left = (o.x * 100) + "%"; n.style.top = (o.y * 100) + "%";
+      n.style.setProperty("--rot", (o.rot || 0) + "deg");
+      n.style.fontSize = (o.size * k) + "px";
+      const body = n.firstElementChild;
+      if (o.kind === "sticker") body.textContent = o.emoji;
+      else {
+        body.textContent = o.text || "Text";
+        body.style.fontFamily = `"${o.font || "Montserrat"}"`;
+        n.style.setProperty("--c", o.color || "#FFE14D");
+        n.style.setProperty("--ink", inkFor(o.color || "#FFE14D"));
+      }
+    }
+    box.querySelectorAll("[data-ov]").forEach((n) => { if (!seen.has(n.dataset.ov)) n.remove(); });
+  }
+
+  function onOvDown(e) {
+    const n = e.target.closest("[data-ov]");
+    if (!n) { if (E.selOv && e.target.closest(".ed-phone")) { E.selOv = null; renderOverlays(); renderInspector(); renderOvLane(); } return; }
+    e.preventDefault(); e.stopPropagation();
+    const o = E.overlays.find((x) => x.id === n.dataset.ov); if (!o) return;
+    if (E.selOv !== o.id) { E.selOv = o.id; renderInspector(); renderOvLane(); }
+    const ph = $(".ed-phone").getBoundingClientRect();
+    const mode = e.target.classList.contains("ov-size") ? "size" : e.target.classList.contains("ov-rot") ? "rot" : "move";
+    const start = { x: e.clientX, y: e.clientY, ox: o.x, oy: o.y, size: o.size, rot: o.rot || 0 };
+    const cx = ph.left + o.x * ph.width, cy = ph.top + o.y * ph.height;
+    const d0 = Math.hypot(e.clientX - cx, e.clientY - cy) || 1;
+    let moved = false;
+    const before = snapshot();
+    const move = (ev) => {
+      if (!moved && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < 3) return;
+      moved = true;
+      if (mode === "move") {
+        o.x = Math.max(0.02, Math.min(0.98, start.ox + (ev.clientX - start.x) / ph.width));
+        o.y = Math.max(0.02, Math.min(0.98, start.oy + (ev.clientY - start.y) / ph.height));
+        // snap to the middle line
+        if (Math.abs(o.x - 0.5) < 0.015) o.x = 0.5;
+      } else if (mode === "size") {
+        const d = Math.hypot(ev.clientX - cx, ev.clientY - cy);
+        o.size = Math.max(24, Math.min(400, start.size * d / d0));
+      } else {
+        let a = Math.atan2(ev.clientY - cy, ev.clientX - cx) * 180 / Math.PI + 90;
+        if (a > 180) a -= 360;
+        o.rot = Math.abs(a) < 4 ? 0 : Math.round(a);
+      }
+      renderOverlays();
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
+      if (moved) { E.history.push(before); E.dirty = true; $("#edUndo").disabled = false; }
+      renderInspector();
+    };
+    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+  }
+
+  function renderInspector() {
+    const box = $("#edOvInsp"); if (!box) return;
+    const o = selected();
+    if (!o) { box.hidden = true; box.innerHTML = ""; return; }
+    box.hidden = false;
+    const [t0] = ovWindow(o);
+    box.innerHTML = `
+      <div class="insp-row">${o.kind === "text"
+        ? `<input type="text" id="ovText" maxlength="80" value="${esc(o.text)}" aria-label="Text">`
+        : `<span class="insp-emoji">${o.emoji}</span><button class="ghost tiny" id="ovSwap">Change sticker</button>`}
+        <span class="spacer"></span><button class="ghost tiny danger" id="ovDel">Delete</button></div>
+      ${o.kind === "text" ? `<div class="insp-row"><span class="lbl">Style</span><span class="seg small" id="ovStyle">${TSTYLES.map(([v, l]) => `<button data-v="${v}" aria-pressed="${o.style === v}">${l}</button>`).join("")}</span>
+        <span class="swatches" id="ovColor">${OV_COLORS.map((c) => `<button style="--c:${c}" data-c="${c}" aria-label="Color ${c}" aria-pressed="${(o.color || "").toUpperCase() === c}"></button>`).join("")}</span></div>` : ""}
+      <div class="insp-row"><span class="lbl">Animation</span><span class="seg small" id="ovAnim">${ANIMS.map(([v, l]) => `<button data-v="${v}" aria-pressed="${o.anim === v}">${l}</button>`).join("")}</span></div>
+      <div class="insp-row"><span class="lbl">Shows at</span><b class="mono">${fmt1(t0)}</b><button class="ghost tiny" id="ovNow">Move to playhead</button>
+        <span class="lbl">for</span><input type="range" id="ovDur" min="0.5" max="10" step="0.1" value="${o.dur}" aria-label="How long it shows"><b class="mono" id="ovDurVal">${o.dur.toFixed(1)}s</b></div>`;
+    const commit = () => { E.dirty = true; renderOverlays(); renderOvLane(); };
+    $("#ovText")?.addEventListener("focus", () => pushHistory(), { once: true });
+    $("#ovText")?.addEventListener("input", (e) => { o.text = e.target.value; commit(); });
+    $("#ovDel").addEventListener("click", () => { pushHistory(); E.overlays = E.overlays.filter((x) => x !== o); E.selOv = null; renderOverlays(); renderInspector(); renderOvLane(); });
+    $("#ovSwap")?.addEventListener("click", (e) => openStickerPicker(e.target, (em) => { pushHistory(); o.emoji = em; commit(); renderInspector(); }));
+    $("#ovStyle")?.addEventListener("click", (e) => { const b = e.target.closest("[data-v]"); if (!b) return; pushHistory(); o.style = b.dataset.v; commit(); renderInspector(); });
+    $("#ovColor")?.addEventListener("click", (e) => { const b = e.target.closest("[data-c]"); if (!b) return; pushHistory(); o.color = b.dataset.c; commit(); renderInspector(); });
+    $("#ovAnim").addEventListener("click", (e) => { const b = e.target.closest("[data-v]"); if (!b) return; pushHistory(); o.anim = b.dataset.v; commit(); renderInspector(); });
+    $("#ovNow").addEventListener("click", () => { pushHistory(); o.at = nowSrc(); commit(); renderInspector(); });
+    const dur = $("#ovDur");
+    dur.addEventListener("pointerdown", () => pushHistory(), { once: true });
+    dur.addEventListener("input", () => { o.dur = Number(dur.value); $("#ovDurVal").textContent = o.dur.toFixed(1) + "s"; commit(); });
+  }
+  function fmt1(s) { s = Math.max(0, s || 0); return `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}`; }
+
+  function openStickerPicker(anchor, onPick) {
+    document.querySelector(".sticker-pick")?.remove();
+    const pop = el(`<div class="sticker-pick" role="dialog" aria-label="Stickers">
+      <div class="emoji-grid">${STICKERS.map((s) => `<button data-e="${s}" aria-label="Sticker ${s}">${s}</button>`).join("")}</div>
+      ${onPick.words !== false ? `<div class="word-stickers">${WORD_STICKERS.map((w) => `<button data-w="${esc(w)}">${esc(w)}</button>`).join("")}</div>` : ""}</div>`);
+    document.body.appendChild(pop);
+    const r = anchor.getBoundingClientRect();
+    pop.style.left = Math.min(window.innerWidth - pop.offsetWidth - 12, r.left) + "px";
+    pop.style.top = Math.max(12, r.top - pop.offsetHeight - 8) + "px";
+    const closePop = (ev) => { if (!ev || !pop.contains(ev.target)) { pop.remove(); document.removeEventListener("pointerdown", closePop, true); } };
+    setTimeout(() => document.addEventListener("pointerdown", closePop, true));
+    pop.addEventListener("click", (e) => {
+      const b = e.target.closest("button"); if (!b) return;
+      if (b.dataset.e) onPick(b.dataset.e); else if (b.dataset.w && onPick.word) onPick.word(b.dataset.w);
+      closePop();
+    });
+    pop.querySelector("button")?.focus();
+  }
+
+  function renderOvLane() {
+    const lane = $("#edOvLane"); if (!lane || !E.D) return;
+    lane.hidden = !E.overlays.length;
+    const pct = (x) => (Math.max(0, Math.min(E.D, x)) / E.D * 100);
+    // overlapping ones go on separate rows
+    const rows = [];
+    const bars = E.overlays.map((o) => {
+      const [t0, t1] = ovWindow(o);
+      return { o, a: srcFromEdited(t0), b: srcFromEdited(Math.min(t1, E.duration)) };
+    }).sort((x, y) => x.a - y.a);
+    for (const bar of bars) {
+      let r = rows.findIndex((end) => end <= bar.a + 0.01);
+      if (r < 0) { r = rows.length; rows.push(0); }
+      rows[r] = bar.b; bar.row = r;
+    }
+    lane.style.height = (Math.max(1, rows.length) * 25 + 2) + "px";
+    lane.innerHTML = bars.map(({ o, a, b, row }) => {
+      const label = o.kind === "sticker" ? o.emoji : esc(o.text || "Text");
+      return `<button class="ovbar ${o.id === E.selOv ? "sel" : ""}" data-ov="${o.id}" style="top:${row * 25 + 2}px;left:${pct(a)}%;width:${Math.max(1.2, pct(b) - pct(a))}%"
+        title="${label}: drag to move it in time">${label}</button>`;
+    }).join("");
+  }
+  function onLaneDown(e) {
+    const b = e.target.closest(".ovbar"); if (!b) return;
+    e.preventDefault();
+    const o = E.overlays.find((x) => x.id === b.dataset.ov); if (!o) return;
+    E.selOv = o.id; renderInspector(); renderOverlays();
+    const r = $("#edOvLane").getBoundingClientRect(), x0 = e.clientX, at0 = o.at;
+    const before = snapshot(); let moved = false;
+    const move = (ev) => {
+      const dx = (ev.clientX - x0) / r.width * E.D;
+      if (!moved && Math.abs(ev.clientX - x0) < 3) return;
+      moved = true;
+      o.at = Math.max(0, Math.min(E.D - 0.1, at0 + dx));
+      renderOvLane(); renderOverlays();
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
+      if (moved) { E.history.push(before); E.dirty = true; $("#edUndo").disabled = false; renderInspector(); }
+      else seekTo(segAt(o.at) >= 0 ? o.at : srcFromEdited(editedTime(o.at)) + 0.001);
+      renderOvLane();
+    };
+    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
   }
 
   // ---------- clips (reels joined from several videos)
@@ -475,6 +693,10 @@
     if (e.key === "Escape" && !typing) { e.preventDefault(); e.stopPropagation(); close(); }
     else if (e.key === " " && !typing && !e.target.matches("button")) { e.preventDefault(); togglePlay(); }
     else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && !typing) { e.preventDefault(); undo(); }
+    else if ((e.key === "Delete" || e.key === "Backspace") && !typing && E.selOv) {
+      e.preventDefault(); pushHistory(); E.overlays = E.overlays.filter((x) => x.id !== E.selOv); E.selOv = null;
+      renderOverlays(); renderInspector(); renderOvLane();
+    }
     else if (e.target.matches(".handle-t") && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
       e.preventDefault();
       const which = Number(e.target.dataset.h), step = e.shiftKey ? 1 : 0.2, dir = e.key === "ArrowLeft" ? -1 : 1;
@@ -489,6 +711,7 @@
     const s = E.history.pop(); if (!s) return;
     if (s.arrange) { $("#edUndo").disabled = !E.history.length; arrange(s.arrange.order, s.arrange.off, false); return; }
     E.edits.drop = new Set(s.drop); E.edits.keep = new Set(s.keep); E.edits.trim = s.trim; E.fixed = s.fixed; E.why = s.why;
+    if (s.overlays) { E.overlays = s.overlays; if (!selected()) E.selOv = null; renderOverlays(); renderInspector(); renderOvLane(); }
     $("#edUndo").disabled = !E.history.length;
     renderWords(); updateTimelineFromLocal(); requestPlan();
   }
@@ -498,7 +721,8 @@
     renderWords(); requestPlan();
   }
   async function render() {
-    const body = { edits: { drop: [...E.edits.drop], keep: [...E.edits.keep], trim: E.edits.trim }, fixed: E.fixed, settings: E.settings };
+    const body = { edits: { drop: [...E.edits.drop], keep: [...E.edits.keep], trim: E.edits.trim }, fixed: E.fixed, settings: E.settings,
+                   overlays: E.overlays };
     const b = $("#edRender"); b.disabled = true; b.textContent = "Starting…";
     try {
       await api(`/api/jobs/${E.job.id}/render-edits`, { method: "POST", body: JSON.stringify(body) });

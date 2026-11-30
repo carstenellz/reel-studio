@@ -59,8 +59,8 @@ STARTED = time.time()
 APP_KEYS = {"output_dir": DEFAULT_OUT, "music_name": "", "tour_done": False, "watch_dir": "", "watch_on": False}
 # what a saved style remembers
 STYLE_KEYS = ("caption_style", "caption_font", "accent", "caption_position", "caption_size", "emphasis", "cut",
-              "remove_fillers", "remove_retakes", "zoom", "denoise", "frame", "face_follow", "look", "quality",
-              "music_path", "music_name", "music_volume", "sounds", "hook_style", "hook_font", "max_length")
+              "remove_fillers", "remove_breaths", "remove_retakes", "zoom", "denoise", "frame", "face_follow", "look",
+              "quality", "music_path", "music_name", "music_volume", "sounds", "hook_style", "hook_font", "max_length")
 # kept when the person resets their style
 PERSONAL_KEYS = ("output_dir", "music_path", "music_name", "music_volume", "handle", "custom_words",
                  "language", "tour_done", "watch_dir", "watch_on")
@@ -109,7 +109,7 @@ def clean_settings(raw):
         s["music_name"] = os.path.basename(mp)
     if s.get("emphasis") not in ("off", "words", "emoji"):
         s["emphasis"] = "words"
-    for k in ("face_follow", "watch_on", "zoom", "denoise", "remove_fillers", "remove_retakes", "sounds"):
+    for k in ("face_follow", "watch_on", "zoom", "denoise", "remove_fillers", "remove_breaths", "remove_retakes", "sounds"):
         s[k] = bool(s.get(k))
     if s.get("hook_style") not in ("behind", "box", "bold"):
         s["hook_style"] = "behind"
@@ -144,7 +144,7 @@ def public(job):
             "file": os.path.basename(r.get("output", "")),
             "has_srt": bool(r.get("srt")),
             "has_cover": bool(r.get("cover")),
-            "covers": len(r.get("covers") or ([r["cover"]] if r.get("cover") else [])),
+            "covers": len(all_covers(job)), "made_covers": len(r.get("covers") or []),
             "hdr": bool(r.get("hdr")),
             "over_target": bool(r.get("over_target")),
             "tightened": r.get("tightened"),
@@ -175,7 +175,7 @@ def sources_exist(job):
 
 SAVED_FIELDS = ("id", "kind", "name", "src", "clips", "owned", "watch", "settings", "status", "stage", "progress",
                 "error", "created", "finished", "elapsed", "result", "words", "edited_text", "edits", "fixed",
-                "parts", "canvas", "src_duration", "arranged")
+                "parts", "canvas", "src_duration", "arranged", "my_covers", "overlays")
 
 
 def save_jobs():
@@ -332,7 +332,7 @@ def worker():
             else:
                 res = engine.process(job["src"], out_dir, s, progress=prog,
                                      cancel=job["cancel"], words_override=words_override, name=job["name"],
-                                     on_words=keep_words, edits=job.get("edits"))
+                                     on_words=keep_words, edits=job.get("edits"), overlays=job.get("overlays"))
             res = replace_previous(job.get("result"), res)
             job["result"] = res
             job["status"], job["stage"], job["progress"] = "done", "Done", 1.0
@@ -598,7 +598,7 @@ def add_to_photos(jid):
     job = jobs.get(jid) or abort(404)
     r = job.get("result") or {}
     if request.args.get("what") == "covers":
-        paths = [p_ for p_ in (r.get("covers") or []) if os.path.exists(p_)]
+        paths = [p_ for p_ in all_covers(job) if os.path.exists(p_)]
     else:
         paths = [r.get("output")] if r.get("output") and os.path.exists(r["output"]) else []
     if not paths:
@@ -953,6 +953,95 @@ def arrange(jid):
     return jsonify(_editor_state(job, clean_settings(settings)))
 
 
+# ---------------------------------------------------------------- covers you pick or upload
+
+def all_covers(job):
+    r = job.get("result") or {}
+    made = r.get("covers") or ([r["cover"]] if r.get("cover") else [])
+    return [p_ for p_ in made if p_] + [c["path"] for c in job.get("my_covers") or [] if os.path.exists(c["path"])]
+
+
+def _cover_title(job):
+    s = job.get("settings") or {}
+    t = (s.get("hook_text") or "").strip()
+    if not t and job.get("words"):
+        import fx
+        t = fx.auto_title([w for w in job_words(job)])
+    return t
+
+
+def _save_my_cover(job, img, how):
+    import fx
+    s = engine.settings_with_defaults(job.get("settings") or {})
+    style = ((request.get_json(silent=True) or {}).get("style") if request.is_json else None) or request.values.get("style", "plain")
+    if style not in ("plain", "behind", "box", "bold"):
+        style = "plain"
+    cover = fx.styled_cover(fx.fit_vertical(img), _cover_title(job) if style != "plain" else "", style, s)
+    out = (job.get("result") or {}).get("output")
+    folder = os.path.dirname(out) if out and os.path.isdir(os.path.dirname(out)) else UPLOADS
+    stem = os.path.splitext(os.path.basename(out))[0].replace(" - reel", "") if out else job["name"]
+    path = engine.unique_path(os.path.join(folder, f"{stem} - my cover.jpg"))
+    cover.save(path, quality=92)
+    job.setdefault("my_covers", []).append(dict(path=path, how=how, style=style))
+    save_jobs()
+    return jsonify(public(job))
+
+
+@app.post("/api/jobs/<jid>/covers/frame")
+def cover_from_frame(jid):
+    """A cover from any moment of the original video (t in seconds of the source)."""
+    from PIL import Image
+    job = jobs.get(jid) or abort(404)
+    if job.get("status") != "done":
+        return jsonify(error="Wait for this reel to finish first."), 409
+    src = job.get("src")
+    if job.get("kind") == "vlog" or not (src and os.path.exists(src)):
+        return jsonify(error="The original video has been cleared, so pick a cover by uploading a photo instead."), 409
+    try:
+        t = max(0.0, float((request.get_json(silent=True) or {}).get("t", request.values.get("t", 0))))
+    except ValueError:
+        t = 0.0
+    info = engine.probe(src)
+    t = min(t, max(0.0, info["duration"] - 0.05))
+    vf = ",".join(x for x in (engine.hdr_filter(info.get("hdr")), "format=rgb24") if x)
+    r = subprocess.run([engine.ffmpeg(), "-v", "error", "-ss", f"{t:.3f}", "-i", src, "-frames:v", "1", "-vf", vf,
+                        "-f", "image2pipe", "-vcodec", "png", "-"], capture_output=True)
+    if r.returncode != 0 or not r.stdout:
+        return jsonify(error="Couldn't grab that frame. Try a slightly different moment."), 500
+    import io
+    return _save_my_cover(job, Image.open(io.BytesIO(r.stdout)), "frame")
+
+
+@app.post("/api/jobs/<jid>/covers/upload")
+def cover_upload(jid):
+    from PIL import Image, ImageOps
+    job = jobs.get(jid) or abort(404)
+    f = request.files.get("photo")
+    if not f:
+        return jsonify(error="Choose a photo first."), 400
+    try:
+        img = ImageOps.exif_transpose(Image.open(f.stream))
+        img.load()
+    except Exception:
+        return jsonify(error="That doesn't look like a photo Reel Studio can open. Try a JPG or PNG."), 400
+    return _save_my_cover(job, img, "upload")
+
+
+@app.delete("/api/jobs/<jid>/covers/<int:i>")
+def cover_delete(jid, i):
+    """Remove one of the covers you added (the five made for you stay)."""
+    job = jobs.get(jid) or abort(404)
+    made = len(all_covers(job)) - len([c for c in job.get("my_covers") or [] if os.path.exists(c["path"])])
+    mine = [c for c in job.get("my_covers") or [] if os.path.exists(c["path"])]
+    k = i - made
+    if not (0 <= k < len(mine)):
+        return jsonify(error="Only covers you added can be removed."), 400
+    _rm(mine[k]["path"])
+    job["my_covers"] = [c for c in job.get("my_covers") or [] if c is not mine[k]]
+    save_jobs()
+    return jsonify(public(job))
+
+
 @app.get("/api/jobs")
 def list_jobs():
     return jsonify([public(jobs[i]) for i in order if i in jobs])
@@ -991,7 +1080,8 @@ def _editor_state(job, settings=None, edits=None, fixed=None):
                 source_duration=round(D, 2), over_target=plan["over_target"], tightened=plan["tightened"],
                 max_length=s.get("max_length", 0), edits=edits, fixed=probe_job.get("fixed") or {},
                 kind=job.get("kind", "reel"), settings={k: s.get(k) for k in STYLE_KEYS + ("hook_text",)},
-                parts=public_parts(job) if job.get("parts") else None, arranged=job.get("arranged", 0))
+                parts=public_parts(job) if job.get("parts") else None, arranged=job.get("arranged", 0),
+                overlays=job.get("overlays") or [], accent=s.get("accent"))
 
 
 def _clean_edits(body):
@@ -1034,6 +1124,32 @@ def editor_plan(jid):
     return jsonify(_editor_state(job, clean_settings(settings), edits, fixed))
 
 
+def clean_overlays(raw):
+    """Text and stickers from the editor, checked and clamped."""
+    out = []
+    num = lambda v, lo, hi, d: max(lo, min(hi, float(v))) if isinstance(v, (int, float)) else d
+    for o in (raw if isinstance(raw, list) else [])[:40]:
+        if not isinstance(o, dict):
+            continue
+        kind = "sticker" if o.get("kind") == "sticker" else "text"
+        c = dict(id=str(o.get("id") or uuid.uuid4().hex[:8])[:16], kind=kind,
+                 x=num(o.get("x"), 0, 1, 0.5), y=num(o.get("y"), 0, 1, 0.4), size=num(o.get("size"), 24, 400, 84),
+                 rot=num(o.get("rot"), -180, 180, 0), at=num(o.get("at"), 0, 36000, 0), dur=num(o.get("dur"), 0.3, 30, 2.5),
+                 anim=o.get("anim") if o.get("anim") in engine.OVERLAY_ANIMS else "pop")
+        if kind == "sticker":
+            c["emoji"] = str(o.get("emoji") or "✨")[:8]
+        else:
+            c["text"] = " ".join(str(o.get("text") or "").split())[:80]
+            if not c["text"]:
+                continue
+            c["style"] = o.get("style") if o.get("style") in engine.TEXT_STYLES else "pill"
+            col = str(o.get("color") or "")
+            c["color"] = col if re.fullmatch(r"#[0-9A-Fa-f]{6}", col) else "#FFE14D"
+            c["font"] = o.get("font") if o.get("font") in ("Montserrat", "Anton", "Archivo Black", "DM Sans", "Playfair Display", "Instrument Serif") else "Montserrat"
+        out.append(c)
+    return out
+
+
 @app.post("/api/jobs/<jid>/render-edits")
 def render_edits(jid):
     job = jobs.get(jid) or abort(404)
@@ -1045,6 +1161,8 @@ def render_edits(jid):
     edits, fixed = _clean_edits(body)
     settings = dict(job.get("settings") or {})
     settings.update({k: v for k, v in (body.get("settings") or {}).items() if k in STYLE_KEYS + ("hook_text",)})
+    if "overlays" in body:
+        job["overlays"] = clean_overlays(body.get("overlays"))
     job.update(settings=clean_settings(settings), edits=edits, fixed=fixed, edited_text=None,
                status="queued", stage="Waiting in line", progress=0.0, error=None, cancel=threading.Event())
     q.put(jid)
@@ -1101,7 +1219,7 @@ def media(jid):
     job = jobs.get(jid) or abort(404)
     r = job.get("result") or abort(404)
     kind = request.args.get("kind", "video")
-    covers = r.get("covers") or ([r["cover"]] if r.get("cover") else [])
+    covers = all_covers(job)
     try:
         ci = max(0, int(request.args.get("i", 0)))
     except ValueError:

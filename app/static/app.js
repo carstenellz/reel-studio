@@ -66,7 +66,7 @@ function syncAll() {
   $("#font").value = S.caption_font; $("#language").value = S.language || "en"; $("#hookFont").value = S.hook_font || "Instrument Serif";
   $("#face").checked = !!S.face_follow; $("#faceRow").hidden = S.frame === "blur";
   $("#fillers").checked = !!S.remove_fillers; $("#retakes").checked = !!S.remove_retakes; $("#zoom").checked = !!S.zoom;
-  $("#denoise").checked = !!S.denoise; $("#sounds").checked = !!S.sounds;
+  $("#denoise").checked = !!S.denoise; $("#sounds").checked = !!S.sounds; $("#breaths").checked = S.remove_breaths !== false;
   $("#hookInput").value = S.hook_text || ""; $("#customWords").value = S.custom_words || ""; $("#handleInput").value = S.handle || "";
   $("#hookFontRow").hidden = S.hook_style !== "behind";
   $("#langHint").hidden = (S.language || "en") === "en";
@@ -422,19 +422,52 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !documen
 
 // ---------- cover options
 function openCovers(j) {
-  const v = j.finished || 0, n = j.result.covers;
-  $("#sheet").innerHTML = `<h2>Cover options</h2>
-    <p class="hint">Three frames with your title. On Instagram: Edit cover, then “Add from camera roll”.</p>
-    <div class="covers">${Array.from({ length: n }, (_, i) => `<figure>
-      <img src="/media/${j.id}?kind=cover&i=${i}&v=${v}" alt="Cover option ${i + 1}">
-      <figcaption>Option ${i + 1}<a class="btn small light" href="/media/${j.id}?kind=cover&i=${i}&download=1&v=${v}">Download</a></figcaption></figure>`).join("")}</div>
-    <div class="foot"><button class="btn small light" data-close>Close</button><button class="btn small" id="coversToPhotos">Add all to Photos</button></div>`;
+  const render = (j) => {
+    const v = (j.finished || 0) + "-" + j.result.covers, n = j.result.covers, made = j.result.made_covers ?? n;
+    const canFrame = j.kind !== "vlog" && j.can_edit;
+    $("#sheet").innerHTML = `<h2>Cover options</h2>
+      <p class="hint">Pick one, or make your own below. On Instagram: Edit cover, then “Add from camera roll”.</p>
+      <div class="covers">${Array.from({ length: n }, (_, i) => `<figure>
+        <img src="/media/${j.id}?kind=cover&i=${i}&v=${v}" alt="Cover option ${i + 1}" loading="lazy">
+        <figcaption>${i < made ? `Option ${i + 1}` : `Yours`}<span>
+          ${i >= made ? `<button class="ghost tiny" data-delcover="${i}" aria-label="Remove this cover">Remove</button>` : ""}
+          <a class="btn small light" href="/media/${j.id}?kind=cover&i=${i}&download=1&v=${v}">Download</a></span></figcaption></figure>`).join("")}</div>
+      <div class="cover-make">
+        <h3>Make your own</h3>
+        <label class="cover-style">Title <select id="coverStyle">
+          <option value="plain">No title</option><option value="behind">Behind your head</option>
+          <option value="box">Box</option><option value="bold">Bold</option></select></label>
+        ${canFrame ? `<div class="frame-pick">
+          <video id="coverVideo" src="/source/${j.id}" preload="metadata" muted playsinline controls></video>
+          <div><p>Scrub to the moment you want, then:</p><button class="btn small" id="useFrame">Use this frame</button></div></div>` : ""}
+        <label class="btn small light upload-cover">Upload a photo<input type="file" id="coverFile" accept="image/*" hidden></label>
+      </div>
+      <div class="foot"><button class="btn small light" data-close>Close</button><button class="btn small" id="coversToPhotos">Add all to Photos</button></div>`;
+    const sel = $("#coverStyle"); try { sel.value = localStorage.getItem("rs-cover-style") || "plain"; } catch (_) {}
+    sel.addEventListener("change", () => { try { localStorage.setItem("rs-cover-style", sel.value); } catch (_) {} });
+    const done = (nj) => { const k = jobs.findIndex((x) => x.id === nj.id); if (k >= 0) jobs[k] = nj; render(nj); toast("Cover added."); };
+    $("#useFrame")?.addEventListener("click", async (e) => {
+      const b = e.target; b.disabled = true; b.textContent = "Making…";
+      try { done(await api(`/api/jobs/${j.id}/covers/frame`, { method: "POST", body: JSON.stringify({ t: $("#coverVideo").currentTime, style: sel.value }) })); }
+      catch (err) { toast(errText(err)); b.disabled = false; b.textContent = "Use this frame"; }
+    });
+    $("#coverFile").addEventListener("change", async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      const fd = new FormData(); fd.append("photo", f); fd.append("style", sel.value);
+      try { done(await upload(`/api/jobs/${j.id}/covers/upload`, fd, () => {})); } catch (err) { toast(errText(err)); }
+    });
+    $("#sheet").querySelectorAll("[data-delcover]").forEach((b) => b.addEventListener("click", async () => {
+      try { const nj = await api(`/api/jobs/${j.id}/covers/${b.dataset.delcover}`, { method: "DELETE" }); const k = jobs.findIndex((x) => x.id === nj.id); if (k >= 0) jobs[k] = nj; render(nj); }
+      catch (err) { toast(errText(err)); }
+    }));
+    $("#coversToPhotos").addEventListener("click", async (e) => {
+      const b = e.target; b.disabled = true; b.textContent = "Adding…";
+      try { await api(`/api/jobs/${j.id}/photos?what=covers`, { method: "POST" }); b.textContent = "In Photos ✓"; }
+      catch (err) { b.disabled = false; b.textContent = "Add all to Photos"; toast(errText(err)); }
+    });
+  };
+  render(j);
   $("#sheetModal").classList.add("open");
-  $("#coversToPhotos").addEventListener("click", async (e) => {
-    const b = e.target; b.disabled = true; b.textContent = "Adding…";
-    try { await api(`/api/jobs/${j.id}/photos?what=covers`, { method: "POST" }); b.textContent = "In Photos ✓"; }
-    catch (err) { b.disabled = false; b.textContent = "Add all to Photos"; toast(errText(err)); }
-  });
 }
 
 let pollTimer;
@@ -464,7 +497,7 @@ bindSeg("maxLength", "max_length", true);
 $("#hookStyle").addEventListener("click", () => { $("#hookFontRow").hidden = S.hook_style !== "behind"; });
 $("#frame").addEventListener("click", () => { $("#faceRow").hidden = S.frame === "blur"; });
 bindCheck("face", "face_follow"); bindCheck("fillers", "remove_fillers"); bindCheck("retakes", "remove_retakes");
-bindCheck("zoom", "zoom"); bindCheck("denoise", "denoise"); bindCheck("sounds", "sounds");
+bindCheck("zoom", "zoom"); bindCheck("denoise", "denoise"); bindCheck("sounds", "sounds"); bindCheck("breaths", "remove_breaths");
 bindText("hookInput", "hook_text"); bindText("customWords", "custom_words"); bindText("handleInput", "handle");
 $("#musicBtn").addEventListener("click", () => $("#musicInput").click());
 $("#musicInput").addEventListener("change", async (e) => {
@@ -592,7 +625,7 @@ setInterval(loadUpdate, 5 * 60 * 1000);
 
 // ---------- saved styles
 const STYLE_KEYS = ["caption_style", "caption_font", "accent", "caption_position", "caption_size", "emphasis", "cut",
-  "remove_fillers", "remove_retakes", "zoom", "denoise", "frame", "face_follow", "look", "quality", "music_path",
+  "remove_fillers", "remove_breaths", "remove_retakes", "zoom", "denoise", "frame", "face_follow", "look", "quality", "music_path",
   "music_name", "music_volume", "sounds", "hook_style", "hook_font", "max_length"];
 function sameStyle(p) { return STYLE_KEYS.every((k) => !(k in p.settings) || JSON.stringify(p.settings[k]) === JSON.stringify(S[k])); }
 function renderPresets() {

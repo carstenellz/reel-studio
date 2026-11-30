@@ -2,10 +2,11 @@ REEL STUDIO
 Film it, drop it in, get back a finished vertical reel.
 
 - REELS: talking-to-camera clips come back with retakes, false starts,
-  "um"s and long pauses cut out (your voice stays at normal speed),
+  "um"s, pauses and breaths cut out (your voice stays at normal speed),
   animated captions, a hook title (even tucked behind your head),
-  punch-in zooms, sound effects, a color look, clean audio and
-  3 cover options. Kept under a minute unless you say otherwise.
+  punch-in zooms, sound effects, your own moving text and stickers,
+  a color look, clean audio and 5 cover options. Kept under a minute
+  unless you say otherwise.
 - VLOG: a voiceover plus a handful of clips. The shots change with
   your sentences, in the order you add them, with captions and
   sounds timed to your words.
@@ -45,7 +46,7 @@ MAKING A REEL
    Several clips at once? Choose "Combine into one reel" to join them
    (drag them into order first), or "Make separate reels" for one each.
 3. Finished reels save to Movies > Reel Studio (change it with "Save to"
-   at the top), each with 3 cover images, a captions file (.srt) and
+   at the top), each with 5 cover images, a captions file (.srt) and
    a transcript. You get a Mac notification when everything's done.
 
 On a finished reel:
@@ -60,11 +61,18 @@ On a finished reel:
     Drag the yellow handles on the timeline to trim the start and end.
     Swap captions, font, music or the hook, then press Render once.
     Space plays and pauses, ⌘Z undoes.
+    Text & stickers: press "+ Text" or "+ Sticker" to add one at the
+    playhead. Drag it on the video, drag its corners to resize or turn
+    it, and pick a style, color and animation (pop, slide, fade,
+    bounce). The bar under the timeline shows when it's on screen;
+    drag that bar to move it in time.
     Joined from several clips? Each clip has its own color in the
     transcript and along the bottom. Drag the clips to reorder them,
     press × on one to leave it out, or + to bring it back. Your cuts
     stay with each clip.
-- Covers: the three cover options. On Instagram choose Edit cover,
+- Covers: five cover options. Under them you can make your own:
+  scrub to any moment and press "Use this frame", or upload a photo,
+  with or without your title. On Instagram choose Edit cover,
   then "Add from camera roll".
 - More: download, show in Finder, copy what you said (for your post
   caption), re-render with the style selected now, or remove it.

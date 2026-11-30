@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import wave
 from concurrent.futures import ThreadPoolExecutor
 
 import captions as cap
@@ -35,6 +36,7 @@ MODELS_DIR = os.path.join(HOME, "models")
 DEFAULTS = dict(
     cut="tight",              # off | natural | tight | snappy
     remove_fillers=True,
+    remove_breaths=True,      # turn breaths and noise between words right down
     zoom=True,
     caption_style="pop",      # pop | clean | boxed | none
     caption_font="Montserrat",
@@ -65,9 +67,9 @@ CAPTION_SCALE = {"s": 0.84, "m": 1.0, "l": 1.18}
 
 CUT_PRESETS = {
     "off": None,
-    "natural": dict(max_gap=0.55, pad_in=0.15, pad_out=0.22),
-    "tight":   dict(max_gap=0.30, pad_in=0.10, pad_out=0.16),
-    "snappy":  dict(max_gap=0.16, pad_in=0.07, pad_out=0.12),
+    "natural": dict(max_gap=0.40, pad_in=0.10, pad_out=0.14),
+    "tight":   dict(max_gap=0.16, pad_in=0.06, pad_out=0.09),
+    "snappy":  dict(max_gap=0.06, pad_in=0.04, pad_out=0.06),
 }
 
 LOOKS = {
@@ -347,6 +349,172 @@ def transcribe(wav, settings, on_progress=None, cancel=None):
         if on_progress:
             on_progress(min(1.0, seg.end / total))
     return words
+
+# ---------------------------------------------------------------- listening to the sound itself
+# Whisper's word timings are loose: a word often "lasts" through the pause after it, and an "um" it didn't
+# write down gets glued onto the next word. Checking where there's actually voice fixes both, so pauses,
+# ums and breaths can really be cut.
+
+HOP = 0.01  # seconds per analysis frame
+
+
+def audio_envelope(wav):
+    """Per 10 ms of a 16 kHz mono wav: loudness (dB), noisiness (zero-crossing rate) and brightness
+    (spectral centroid, Hz). A hummed "mmm"/"umm" is a steady, very dark sound; words are much brighter."""
+    import numpy as np
+    x = load_wav(wav)
+    step = int(16000 * HOP)
+    n = len(x) // step
+    if n == 0:
+        return np.zeros(0), np.zeros(0), np.zeros(0)
+    fr = x[:n * step].reshape(n, step)
+    db = 20 * np.log10(np.sqrt((fr ** 2).mean(axis=1)) + 1e-7)
+    zcr = (np.abs(np.diff(np.signbit(fr).astype(np.int8), axis=1)) > 0).mean(axis=1)
+    win = 2 * step  # 20 ms windows for a usable spectrum
+    pad = np.concatenate([x[:n * step], np.zeros(step)])
+    idx = np.arange(n)[:, None] * step + np.arange(win)[None, :]
+    centroid = np.zeros(n)
+    freqs = np.fft.rfftfreq(win, 1 / 16000)
+    for k in range(0, n, 4000):  # in chunks, to keep memory small on long clips
+        mag = np.abs(np.fft.rfft(pad[idx[k:k + 4000]] * np.hanning(win), axis=1))
+        centroid[k:k + 4000] = (mag * freqs).sum(axis=1) / (mag.sum(axis=1) + 1e-9)
+    return db, zcr, centroid
+
+
+def _runs(mask):
+    """[(start, end)] index ranges where mask is True."""
+    import numpy as np
+    m = np.concatenate([[False], mask, [False]]).astype(np.int8)
+    d = np.diff(m)
+    return list(zip(np.where(d == 1)[0], np.where(d == -1)[0]))
+
+
+def voice_activity(db, zcr, centroid=None):
+    """Which frames have a voice in them (not silence, room noise, breaths or a hummed "umm")."""
+    import numpy as np
+    if len(db) == 0:
+        return np.zeros(0, bool), np.zeros(0, bool), {}
+    floor = float(np.percentile(db, 10))
+    loud = float(np.percentile(db, 97))
+    thr = max(floor + 9, loud - 32)
+    sound = db > thr
+    # breaths are noisy (lots of zero crossings) and well below the voice
+    breathy = (zcr > 0.28) & (db < loud - 15)
+    voiced = sound & ~breathy
+    # tidy up: fill tiny holes, drop tiny blips
+    for a, b in _runs(~voiced):
+        if 0 < a and b < len(voiced) and b - a <= 6:
+            voiced[a:b] = True
+    for a, b in _runs(voiced):
+        if b - a < 4:
+            voiced[a:b] = False
+    if centroid is not None:
+        # "mmm", "umm", "hmm": dark (energy all down low), not noisy, and held for a while
+        dark = voiced & (centroid < 380) & (zcr < 0.08)
+        for a, b in _runs(dark):
+            if b - a >= 18:
+                a, b = max(0, a - 3), min(len(voiced), b + 3)  # and its soft start and end
+                voiced[a:b] = False
+                sound[a:b] = False
+        for a, b in _runs(voiced):
+            if b - a < 4:
+                voiced[a:b] = False
+    return voiced, sound, dict(floor=floor, loud=loud, thr=thr)
+
+
+def refine_words(words, wav):
+    """Snap each word to where the voice really is. Words keep their text; only their times move."""
+    try:
+        db, zcr, centroid = audio_envelope(wav)
+    except Exception as e:
+        print(f"couldn't analyse audio: {e!r}", file=sys.stderr)
+        return words
+    voiced, sound, lv = voice_activity(db, zcr, centroid)
+    import numpy as np
+    n = len(voiced)
+    if not n or not words:
+        return words
+    fi = lambda t: max(0, min(n, int(round(t / HOP))))
+    out, prev_e = [], 0.0
+    for k, w in enumerate(words):
+        lo, hi = max(prev_e, w.s - 0.08), w.e + 0.06
+        if k + 1 < len(words):
+            hi = min(hi, max(w.e, words[k + 1].s + 0.02))
+        a, b = fi(lo), fi(hi)
+        regs = [(a + x, a + y) for x, y in _runs(voiced[a:b])]
+        if not regs:
+            out.append(Word(w.text, max(w.s, prev_e), max(w.e, max(w.s, prev_e) + 0.05)))
+            prev_e = out[-1].e
+            continue
+        merged = [list(regs[0])]
+        for x, y in regs[1:]:
+            if x - merged[-1][1] <= 15:   # gaps under 0.15 s are inside the word
+                merged[-1][1] = y
+            else:
+                merged.append([x, y])
+        # more than one burst: Whisper glued something on (an "uh", a cough, the next word's start).
+        # Keep the burst closest to how long this word should take to say.
+        x, y = merged[-1]
+        if len(merged) > 1:
+            letters = len(re.sub(r"[^\w]", "", w.text)) or 1
+            expect = 0.05 + 0.065 * letters
+            x, y = min(merged, key=lambda r: abs(np.log(max(0.03, (r[1] - r[0]) * HOP) / expect)))
+        # keep soft starts and endings ("s", "f", "th") that run straight into the voiced part
+        while x > a and sound[x - 1] and (merged[0][0] - x) < 20:
+            x -= 1
+        while y < b and sound[y] and (y - merged[-1][1]) < 20:
+            y += 1
+        s = max(lo, x * HOP - 0.02, prev_e)
+        e = min(hi, y * HOP + 0.03)
+        if e - s < 0.05:
+            e = s + 0.05
+        out.append(Word(w.text, round(s, 3), round(e, 3)))
+        prev_e = out[-1].e
+    return out
+
+
+def voice_track(joined, work, words, gate=True):
+    """The edited voice as a wav, with breaths and noise between words turned down. Also returns how loud
+    the voice is, so sound effects can sit at the right level."""
+    import numpy as np
+    raw = os.path.join(work, "voice_raw.wav")
+    run([ffmpeg(), "-y", "-v", "error", "-i", joined, "-vn", "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le", raw])
+    with wave.open(raw) as f:
+        x = np.frombuffer(f.readframes(f.getnframes()), "<i2").astype(np.float32).reshape(-1, 2) / 32768
+    sr = 48000
+    mono = x.mean(axis=1)
+    hop = int(sr * 0.02)
+    nfr = len(mono) // hop
+    level = 0.1
+    if nfr:
+        rms = np.sqrt((mono[:nfr * hop].reshape(nfr, hop) ** 2).mean(axis=1))
+        loud = rms[rms > np.percentile(rms, 60)] if (rms > 0).any() else rms
+        level = float(np.percentile(loud, 80)) if len(loud) else 0.1
+    if gate and words:
+        g = np.ones(len(mono), np.float32)
+        ramp = int(sr * 0.015)
+        quiet = 0.1  # -20 dB
+        edges = [(0.0, words[0].s)] + [(a.e, b.s) for a, b in zip(words, words[1:])] + [(words[-1].e, len(mono) / sr)]
+        for a, b in edges:
+            a, b = a + 0.03, b - 0.03
+            if b - a < 0.08:
+                continue
+            i, j = int(a * sr), int(b * sr)
+            r = min(ramp, (j - i) // 3)
+            g[i:j] = quiet
+            if r > 0:
+                g[i:i + r] = np.linspace(1, quiet, r)
+                g[j - r:j] = np.linspace(quiet, 1, r)
+        x = x * g[:, None]
+    out = os.path.join(work, "voice.wav")
+    with wave.open(out, "wb") as f:
+        f.setnchannels(2)
+        f.setsampwidth(2)
+        f.setframerate(sr)
+        f.writeframes((np.clip(x, -1, 1) * 32767).astype("<i2").tobytes())
+    os.remove(raw)
+    return out, max(0.005, level)
+
 
 
 # ---------------------------------------------------------------- cut planning
@@ -744,11 +912,14 @@ def settings_with_defaults(settings):
     return s
 
 
+ZOOM = 1.24  # how far a punch-in goes: enough to see, not so far it gets soft
+
+
 def zoom_graph(src, dst, iv, tag):
     """The punch-in zoom as filter-graph lines (also applied to masks so they line up)."""
     if not iv:
         return [f"{src}null{dst}"]
-    zw, zh = int(W * 1.12) // 2 * 2, int(H * 1.12) // 2 * 2
+    zw, zh = int(W * ZOOM) // 2 * 2, int(H * ZOOM) // 2 * 2
     expr = "+".join(f"between(t,{a:.3f},{b - 0.001:.3f})" for a, b in iv)
     return [f"{src}split=2[{tag}b][{tag}z0]",
             f"[{tag}z0]scale={zw}:{zh}:flags=bicubic,crop={W}:{H}:(in_w-{W})/2:(in_h-{H})*0.35[{tag}z]",
@@ -938,7 +1109,136 @@ def join_clips(paths, out, settings=None, cancel=None, on_progress=None):
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
-def finish(joined, newD, new_words, cut_points, s, work, out_dir, stem, cancel, pr, shots=False):
+# ---------------------------------------------------------------- text & stickers added in the editor
+
+OVERLAY_ANIMS = ("pop", "slide", "fade", "bounce", "none")
+TEXT_STYLES = ("pill", "outline", "accent", "clean")
+
+
+def _ink_for(rgb):
+    r, g, b = rgb[:3]
+    return (33, 23, 47) if 0.299 * r + 0.587 * g + 0.114 * b > 150 else (255, 255, 255)
+
+
+def _hex(c, default="#FFE14D"):
+    c = (c or default).lstrip("#")
+    try:
+        return tuple(int(c[i:i + 2], 16) for i in (0, 2, 4))
+    except ValueError:
+        return _hex(default)
+
+
+def overlay_image(o):
+    """One text box or sticker as a transparent PNG, at its final size and angle."""
+    from PIL import Image, ImageDraw, ImageFilter
+    size = int(max(24, min(400, o.get("size") or 84)))
+    if o.get("kind") == "sticker":
+        img = cap.emoji_image(o.get("emoji") or "✨", size)
+        if img is None:  # no colour emoji font: draw the character as plain text
+            f = cap.load_font("Montserrat", size)
+            img = Image.new("RGBA", (int(size * 1.4), int(size * 1.4)), (0, 0, 0, 0))
+            ImageDraw.Draw(img).text((size * 0.2, size * 0.1), o.get("emoji") or "*", font=f, fill=(255, 255, 255, 255))
+        img = img.convert("RGBA")
+    else:
+        style = o.get("style") if o.get("style") in TEXT_STYLES else "pill"
+        color = _hex(o.get("color"))
+        font = cap.load_font(o.get("font") or "Montserrat", size, "Black" if (o.get("font") or "Montserrat") == "Montserrat" else None)
+        text = " ".join((o.get("text") or "").split())[:80] or "Text"
+        maxw = W * 0.84
+        lines, cur = [], ""
+        for word in text.split(" "):
+            t = (cur + " " + word).strip()
+            if cur and font.getlength(t) > maxw:
+                lines.append(cur)
+                cur = word
+            else:
+                cur = t
+        lines.append(cur)
+        lh = int(size * 1.18)
+        tw = int(max(font.getlength(x) for x in lines))
+        pad_x, pad_y = (int(size * 0.45), int(size * 0.22)) if style == "pill" else (int(size * 0.2), int(size * 0.15))
+        img = Image.new("RGBA", (tw + 2 * pad_x, lh * len(lines) + 2 * pad_y), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        if style == "pill":
+            d.rounded_rectangle((0, 0, img.width - 1, img.height - 1), radius=int(size * 0.32), fill=color + (255,))
+        if style == "clean":
+            sh = Image.new("RGBA", img.size, (0, 0, 0, 0))
+            sd = ImageDraw.Draw(sh)
+        for k, line in enumerate(lines):
+            x = pad_x + (tw - font.getlength(line)) / 2
+            y = pad_y + k * lh + (lh - size) / 2 - size * 0.08
+            if style == "pill":
+                d.text((x, y), line, font=font, fill=_ink_for(color))
+            elif style == "outline":
+                d.text((x, y), line, font=font, fill=(255, 255, 255), stroke_width=max(3, size // 9), stroke_fill=(0, 0, 0))
+            elif style == "accent":
+                d.text((x, y), line, font=font, fill=color, stroke_width=max(3, size // 9), stroke_fill=(0, 0, 0))
+            else:
+                sd.text((x + 2, y + 4), line, font=font, fill=(0, 0, 0, 190))
+        if style == "clean":
+            img = Image.alpha_composite(sh.filter(ImageFilter.GaussianBlur(max(2, size // 20))), img)
+            d = ImageDraw.Draw(img)
+            for k, line in enumerate(lines):
+                x = pad_x + (tw - font.getlength(line)) / 2
+                y = pad_y + k * lh + (lh - size) / 2 - size * 0.08
+                d.text((x, y), line, font=font, fill=color)
+    rot = float(o.get("rot") or 0)
+    if abs(rot) > 0.5:
+        img = img.rotate(-rot, expand=True, resample=Image.BICUBIC)
+    return img
+
+
+def place_overlays(overlays, segs):
+    """Editor overlays are pinned to a moment of the original clip; work out when they show in the edit."""
+    out = []
+    for o in overlays or []:
+        at = float(o.get("at") or 0)
+        acc, t0 = 0.0, None
+        for a, b in segs:
+            if at < b:
+                t0 = acc + max(0.0, at - a)
+                break
+            acc += b - a
+        if t0 is None:
+            continue
+        out.append(dict(o, t0=round(t0, 3), t1=round(t0 + max(0.3, min(30.0, float(o.get("dur") or 2.5))), 3)))
+    return out
+
+
+def overlay_filters(items, cur, idx, newD, work):
+    """ffmpeg inputs + filter lines that put the overlays on top of `cur`. Returns (inputs, lines, cur, idx)."""
+    inputs, lines = [], []
+    for k, o in enumerate(items):
+        t0, t1 = o["t0"], min(newD, o["t1"])
+        if t1 - t0 < 0.2:
+            continue
+        png = os.path.join(work, f"overlay_{k}.png")
+        overlay_image(o).save(png)
+        inputs += ["-loop", "1", "-framerate", str(FPS), "-t", f"{t1 - t0 + 0.2:.3f}", "-i", png]
+        anim = o.get("anim") if o.get("anim") in OVERLAY_ANIMS else "pop"
+        p = f"min(1,max(0,(t-{t0:.3f})/0.28))"
+        chain = f"[{idx}:v]format=rgba,setpts=PTS+{t0:.3f}/TB"
+        if anim in ("pop", "bounce"):
+            grow = f"(0.25+0.75*(1+2.70158*pow({p}-1,3)+1.70158*pow({p}-1,2)))"
+            chain += f",scale=w='max(2,trunc(iw*{grow}/2)*2)':h=-2:eval=frame"
+        if anim in ("fade", "slide"):
+            chain += f",fade=t=in:st={t0:.3f}:d=0.3:alpha=1"
+        chain += f",fade=t=out:st={max(t0, t1 - 0.18):.3f}:d=0.18:alpha=1[ov{k}]"
+        lines.append(chain)
+        cx, cy = float(o.get("x", 0.5)) * W, float(o.get("y", 0.4)) * H
+        y = f"{cy:.1f}-overlay_h/2"
+        if anim == "slide":
+            y += f"+160*pow(1-{p},3)"
+        if anim == "bounce":
+            y += f"-18*abs(sin(3.1416*1.6*(t-{t0:.3f})))"
+        lines.append(f"{cur}[ov{k}]overlay=x='{cx:.1f}-overlay_w/2':y='{y}':eval=frame:"
+                     f"enable='between(t,{t0:.3f},{t1:.3f})':eof_action=pass:format=auto[vo{k}]")
+        cur = f"[vo{k}]"
+        idx += 1
+    return inputs, lines, cur, idx
+
+
+def finish(joined, newD, new_words, cut_points, s, work, out_dir, stem, cancel, pr, shots=False, overlays=None):
     """Everything on top of the cut: zooms, hook title, captions, handle, sounds, music, covers."""
     import fx
     cb = pr.stage("captions", "Designing captions")
@@ -1022,19 +1322,31 @@ def finish(joined, newD, new_words, cut_points, s, work, out_dir, stem, cancel, 
         fc.append(f"{cur}[{idx}:v]overlay=0:{int(H * 0.77)}:eof_action=pass:format=auto[vwm]")
         cur = "[vwm]"
         idx += 1
+    if overlays:
+        o_in, o_lines, cur, idx = overlay_filters(overlays, cur, idx, newD, work)
+        inputs += o_in
+        fc += o_lines
     fc.append(f"{cur}format=yuv420p[vout]")
     cb(1)
 
     # ---- audio
     cb = pr.stage("render", "Rendering your reel")
+    voice_level = 0.1
     a = "[0:a]highpass=f=75"
+    try:
+        vpath, voice_level = voice_track(joined, work, new_words, gate=s.get("remove_breaths", True))
+        inputs += ["-i", vpath]
+        a = f"[{idx}:a]highpass=f=75"
+        idx += 1
+    except Exception as e:  # keep the original sound rather than fail the edit
+        print(f"voice clean-up skipped: {e!r}", file=sys.stderr)
     if s["denoise"] and has_filter("afftdn"):
         a += ",afftdn=nf=-25:tn=1"
     a += ",acompressor=threshold=0.089:ratio=3:attack=5:release=150:makeup=2"
     if s.get("sounds", True):
         events = fx.sound_events(newD, iv, chunks, bool(hook), shots=shots)
         if events:
-            sfx_path = fx.build_sfx_track(events, newD, os.path.join(work, "sfx.wav"))
+            sfx_path = fx.build_sfx_track(events, newD, os.path.join(work, "sfx.wav"), voice_level)
             inputs += ["-i", sfx_path]
             fc.append(f"{a}[vo0]")
             fc.append(f"[vo0][{idx}:a]amix=inputs=2:duration=first:normalize=0[vsfx]")
@@ -1072,7 +1384,7 @@ def finish(joined, newD, new_words, cut_points, s, work, out_dir, stem, cancel, 
     cb = pr.stage("covers", "Picking cover options")
     try:
         title = hook or fx.auto_title(new_words)
-        covers = fx.make_covers(joined, newD, title, s, [sibling(f"cover {k}", ".jpg") for k in (1, 2, 3)],
+        covers = fx.make_covers(joined, newD, title, s, [sibling(f"cover {k}", ".jpg") for k in range(1, fx.COVER_COUNT + 1)],
                                 work, cancel=cancel, on_progress=cb)
         if covers:
             result["covers"] = covers
@@ -1099,7 +1411,7 @@ STAGES = [("analyze", 0.06), ("transcribe", 0.28), ("cut", 0.27), ("captions", 0
 
 
 def process(src, out_dir, settings=None, progress=None, cancel=None, words_override=None, name=None,
-            on_words=None, edits=None):
+            on_words=None, edits=None, overlays=None):
     """Edit one talking-to-camera clip. progress(stage_label, fraction_0_1). Returns dict of output paths."""
     s = settings_with_defaults(settings)
     cancel = cancel or threading.Event()
@@ -1124,14 +1436,18 @@ def process(src, out_dir, settings=None, progress=None, cancel=None, words_overr
 
         cb = pr.stage("transcribe", "Listening & transcribing")
         words = []
-        if words_override is not None:
-            words = words_override
-        elif info["has_audio"]:
+        if info["has_audio"]:
             wav = os.path.join(work, "audio.wav")
             run([ffmpeg(), "-y", "-v", "error", "-i", src, "-vn", "-ac", "1", "-ar", "16000", wav], cancel=cancel)
-            words = transcribe(wav, s, on_progress=cb, cancel=cancel)
-            if on_words:
-                on_words(words)
+            if words_override is not None:
+                words = refine_words(words_override, wav) if s.get("cut") != "off" else words_override
+            else:
+                words = transcribe(wav, s, on_progress=cb, cancel=cancel)
+                words = refine_words(words, wav)
+                if on_words:
+                    on_words(words)
+        elif words_override is not None:
+            words = words_override
         cb(1)
 
         cb = pr.stage("cut", "Cutting dead air & retakes")
@@ -1142,7 +1458,8 @@ def process(src, out_dir, settings=None, progress=None, cancel=None, words_overr
         cb(1)
 
         stem = name or os.path.splitext(os.path.basename(src))[0]
-        result = finish(joined, newD, new_words, cut_points, s, work, out_dir, stem, cancel, pr)
+        result = finish(joined, newD, new_words, cut_points, s, work, out_dir, stem, cancel, pr,
+                        overlays=place_overlays(overlays, segs))
         result.update(source_duration=D, cuts=len(segs) - 1, hdr=bool(info.get("hdr")), face=bool(track),
                       over_target=plan["over_target"], tightened=plan["tightened"],
                       retakes=sum(1 for w in plan["why"] if w == "retake"),

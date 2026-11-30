@@ -332,3 +332,18 @@ body:has(#updateBar:not([hidden])) .toast { bottom: 118px; }
 .safe-toggle:hover { background: var(--soft); }
 .safe-toggle:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
 .safe-toggle[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
+
+/* ---------- covers: five made for you, plus your own */
+.sheet:has(.covers) { max-width: 860px; }
+.sheet .covers { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+.sheet .covers figcaption { font-size: 13px; gap: 6px; flex-wrap: wrap; }
+.sheet .covers figcaption span { display: flex; gap: 4px; align-items: center; }
+.cover-make { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); display: grid; gap: 14px; }
+.cover-make h3 { margin: 0; font-family: Montserrat; font-weight: 800; font-size: 16px; }
+.cover-style { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 14px; }
+.cover-style select { border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; background: var(--panel); font: inherit; color: var(--ink); }
+.frame-pick { display: flex; gap: 16px; align-items: center; }
+.frame-pick video { width: 150px; aspect-ratio: 9/16; object-fit: cover; border-radius: 12px; background: #000; }
+.frame-pick p { margin: 0 0 10px; color: var(--muted); font-size: 14px; }
+.upload-cover { justify-self: start; cursor: pointer; }
+@media (max-width: 900px) { .sheet .covers { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

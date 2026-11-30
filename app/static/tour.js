@@ -19,7 +19,7 @@
     { target: "#fs-extras", tab: "reels", title: "Extras",
       body: "Background music that gets quieter while you speak, your @handle, and names the captions should spell right.<br><br>The <b>auto-edit folder</b> edits any clip you drop into it, so you can film a batch at bedtime and wake up to finished reels." },
     { target: "#reels", tab: "reels", title: "Your finished reels",
-      body: "Edited reels show up here and save to your Movies folder, each with 3 cover options.<ul><li><b>Add to Photos</b> sends it to your iPhone through iCloud Photos.</li><li><b>Edit</b> opens the timeline: a live preview where you tap words to cut, drag to trim, swap fonts or music, then render once.</li><li><b>Covers</b> shows the three cover options.</li></ul>" },
+      body: "Edited reels show up here and save to your Movies folder, each with 5 cover options.<ul><li><b>Add to Photos</b> sends it to your iPhone through iCloud Photos.</li><li><b>Edit</b> opens the timeline: a live preview where you tap words to cut, drag to trim, add moving text and stickers, swap fonts or music, then render once.</li><li><b>Covers</b> shows five cover options, and lets you pick any frame or upload your own.</li></ul>" },
     { target: "#helpBtn", title: "That's it",
       body: "Change where everything saves with <b>Save to</b>. The <b>Help</b> menu brings this tour back, and if something ever goes wrong it can make a problem report to send.<br><br>Go ahead and drop in your first clip." },
   ];

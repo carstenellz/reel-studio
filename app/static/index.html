@@ -129,9 +129,9 @@
         <div class="row"><span class="lbl">Pauses</span>
           <div class="seg" id="cut">
             <button data-v="off" title="Keep the clip as recorded">Keep all</button>
-            <button data-v="natural" title="Trims long pauses, keeps natural breathing room">Natural</button>
-            <button data-v="tight" title="Removes most dead air">Tight</button>
-            <button data-v="snappy" title="Fast-paced, almost no gaps">Snappy</button>
+            <button data-v="natural" title="Cuts long pauses, keeps a little breathing room">Natural</button>
+            <button data-v="tight" title="Cuts every pause between sentences">Tight</button>
+            <button data-v="snappy" title="No gaps at all, word to word">Snappy</button>
           </div>
         </div>
         <div class="row"><span class="lbl">Keep under</span>
@@ -139,8 +139,9 @@
         </div>
         <label class="toggle"><input type="checkbox" id="retakes"><span>Cut retakes and false starts<small>When you say a line again, only the last take stays.</small></span></label>
         <label class="toggle"><input type="checkbox" id="fillers"><span>Remove “um” and “uh”<small>Cuts filler sounds out of the video.</small></span></label>
-        <label class="toggle"><input type="checkbox" id="zoom"><span>Punch-in zooms<small>Alternates close and wide framing at cuts so it never feels static.</small></span></label>
-        <label class="toggle"><input type="checkbox" id="sounds"><span>Sound effects<small>A soft whoosh on zooms and a pop on key words, under your voice.</small></span></label>
+        <label class="toggle"><input type="checkbox" id="breaths"><span>Remove breaths<small>Turns breathing and background noise between words right down.</small></span></label>
+        <label class="toggle"><input type="checkbox" id="zoom"><span>Punch-in zooms<small>Jumps in closer at cuts, then back out, so it never feels static.</small></span></label>
+        <label class="toggle"><input type="checkbox" id="sounds"><span>Sound effects<small>A whoosh on zooms and a pop on key words.</small></span></label>
         <label class="toggle"><input type="checkbox" id="denoise"><span>Clean up audio<small>Reduces background hiss and evens out loudness for Instagram.</small></span></label>
         <div class="row"><span class="lbl">Wide clips</span>
           <div class="seg" id="frame"><button data-v="crop" title="Crop to fill the vertical frame">Fill frame</button><button data-v="blur" title="Show the whole shot over a blurred copy">Blurred sides</button></div>

@@ -1,8 +1,8 @@
 {
-  "version": "2.3.0",
-  "url": "releases/app-2.3.0.zip",
-  "sha256": "c5f2ce4d857c471d1143ff7ea4364bb0f90f1ae6db53801e83e85a94ac831448",
-  "size": 1175769,
-  "notes": "New: Help > Send a problem report saves a file you can text when something goes wrong. Show what Instagram covers under the preview marks where Instagram's buttons and caption sit. Your @handle and hook titles now sit clear of them.",
-  "published": "2026-11-30T20:19:17Z"
+  "version": "2.4.0",
+  "url": "releases/app-2.4.0.zip",
+  "sha256": "c718fb00a8e86601cdc5aab551fab2fa6d8bc1c7bdfbd37220bd3c82cdb15499",
+  "size": 1188769,
+  "notes": "Tighter edits: ums, pauses and breaths now really get cut, by listening to the sound itself. Bigger punch-in zooms and sound effects you can actually hear. New in the editor: moving text and stickers. Covers: five options, plus pick any frame or upload your own.",
+  "published": "2026-11-30T21:39:20Z"
 }
