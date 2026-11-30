@@ -77,14 +77,14 @@ main[data-tab=reels] .vlog-only, main[data-tab=vlog] .reels-only { display: none
 .cap .emph { font-size: 1.28em; color: var(--accent); }
 .cap.boxed .emph { color: inherit; font-size: 1.16em; }
 .cap .emoji { display: block; font-size: 30px; line-height: 1.1; margin-bottom: 4px; -webkit-text-stroke: 0; text-shadow: 0 2px 4px rgba(0,0,0,.35); }
-.hook { position: absolute; top: 11%; left: 0; right: 0; text-align: center; padding: 0 8%; pointer-events: none; }
+.hook { position: absolute; top: 13.5%; left: 0; right: 0; text-align: center; padding: 0 8%; pointer-events: none; }
 .hook b { font-family: Montserrat; font-weight: 900; font-size: 20px; line-height: 1.75; background: var(--accent);
   color: var(--accent-ink); padding: 4px 11px; border-radius: 9px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .hook.bold b { background: none; color: #fff; text-transform: uppercase; font-size: 24px; line-height: 1.1;
   -webkit-text-stroke: 5px #000; paint-order: stroke fill; padding: 0; }
 .hook.behind b { background: none; color: #fff; font-family: "Instrument Serif", serif; font-weight: 400; font-size: 52px;
   line-height: .9; padding: 0; text-shadow: 0 3px 10px rgba(0,0,0,.25); }
-.handle { position: absolute; top: 86.5%; left: 0; right: 0; text-align: center; font-family: Montserrat; font-weight: 700;
+.handle { position: absolute; top: 78%; left: 0; right: 0; text-align: center; font-family: Montserrat; font-weight: 700;
   font-size: 11.5px; color: rgba(255,255,255,.85); text-shadow: 0 1px 3px rgba(0,0,0,.6); }
 .stage p { color: var(--muted); font-size: 13px; text-align: center; margin: 14px 0 0; max-width: 330px; }
 
@@ -309,3 +309,26 @@ body:has(#updateBar:not([hidden])) .toast { bottom: 118px; }
 .combine-name { display: flex; align-items: center; gap: 10px; margin-top: 14px; color: var(--muted); font-size: 14px; }
 .combine-name input { flex: 1; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: var(--panel); }
 .sheet .foot .spacer { flex: 1; }
+
+/* ---------- Help menu */
+.help-menu > summary { padding: 8px 14px; }
+.help-menu .menu { min-width: 230px; }
+
+/* ---------- what Instagram covers (a guide over the phone previews) */
+.safezone { position: absolute; inset: 0; pointer-events: none; z-index: 6; display: none; }
+.show-safe .safezone { display: block; }
+.safezone .sz { position: absolute; display: flex; align-items: center; justify-content: center;
+  background: repeating-linear-gradient(135deg, rgba(255,64,64,.30) 0 6px, rgba(255,64,64,.14) 6px 12px);
+  outline: 1.5px dashed rgba(255,255,255,.75); outline-offset: -1px; }
+.safezone .sz span { font: 700 10.5px/1.2 "DM Sans", sans-serif; color: #fff; background: rgba(33,23,47,.78); padding: 3px 7px; border-radius: 6px;
+  text-align: center; max-width: 90%; }
+/* Reels at 1080x1920: top bar ~12%, name/caption/sound ~20% at the bottom, buttons ~11% down the right side */
+.safezone .sz-top { left: 0; right: 0; top: 0; height: 12%; }
+.safezone .sz-bottom { left: 0; right: 0; bottom: 0; height: 20%; }
+.safezone .sz-right { right: 0; width: 11%; top: 45%; bottom: 20%; }
+.safezone .sz-right span { writing-mode: vertical-rl; transform: rotate(180deg); padding: 7px 3px; }
+.safe-toggle { all: unset; cursor: pointer; display: block; margin: 10px auto 0; font-size: 13px; font-weight: 600; color: var(--ink);
+  padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); }
+.safe-toggle:hover { background: var(--soft); }
+.safe-toggle:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+.safe-toggle[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }

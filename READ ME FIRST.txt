@@ -112,6 +112,19 @@ GOOD TO KNOW
   of not being used (unless the auto-edit folder is on), or click Quit.
 
 
+INSTAGRAM SAFE ZONE
+Press "Show what Instagram covers" under the preview (or in the
+editor) to see the parts Instagram puts its own buttons, name and
+caption over. Keep anything important out of the striped areas.
+
+
+HELP AND PROBLEM REPORTS
+Help (top right) brings back the tour. If something goes wrong, choose
+"Send a problem report": it saves a small file to your Downloads
+folder with the app's logs and settings (not your videos or what you
+said). Text or email it to whoever gave you Reel Studio.
+
+
 UPDATES
 Reel Studio updates itself. When a new version is ready, a "Restart to
 update" button appears in the bottom corner (it takes a few seconds). If

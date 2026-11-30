@@ -90,7 +90,7 @@ function renderPreview() {
   $("#hook").hidden = !hook; $("#hookText").textContent = hook;
   $("#hook").className = "hook " + style;
   $("#hookText").style.fontFamily = style === "behind" ? `"${S.hook_font || "Instrument Serif"}", serif` : `"${S.caption_font || "Montserrat"}"`;
-  $("#hook").style.top = style === "behind" ? "17%" : S.caption_position === "upper" ? "38%" : "11%";
+  $("#hook").style.top = style === "behind" ? "17%" : S.caption_position === "upper" ? "38%" : "13.5%";
   $("#head").hidden = !(hook && style === "behind");
   const hd = (S.handle || "").trim();
   $("#handle").hidden = !hd; $("#handle").textContent = hd && !hd.startsWith("@") && !hd.includes(" ") ? "@" + hd : hd;
@@ -345,7 +345,7 @@ function jobHTML(j) {
         <button data-act="remove" class="danger">Remove from list</button>
       </div></details>`;
   } else if (j.status === "queued" || j.status === "working") actions = `<button class="ghost" data-act="cancel">Cancel</button>`;
-  else if (j.status === "error" || j.status === "cancelled") actions = `${j.can_edit ? `<button class="btn small light" data-act="rerender">Try again</button>` : ""}<button class="ghost" data-act="remove">Remove</button>`;
+  else if (j.status === "error" || j.status === "cancelled") actions = `${j.can_edit ? `<button class="btn small light" data-act="rerender">Try again</button>` : ""}${j.status === "error" ? `<button class="ghost" data-act="report" title="Save a problem report to send">Report</button>` : ""}<button class="ghost" data-act="remove">Remove</button>`;
   const tags = (j.kind === "vlog" ? `<span class="tag">vlog</span>` : "") + (j.clips_count ? `<span class="tag" title="Joined from ${j.clips_count} clips">${j.clips_count} clips</span>` : "") + (j.auto ? `<span class="tag" title="Picked up from your auto-edit folder">auto</span>` : "");
   return `<article class="job" data-id="${j.id}">
     <div class="thumb">${thumb}</div>
@@ -406,6 +406,7 @@ $("#jobs").addEventListener("click", async (e) => {
     if (act === "copy") { await navigator.clipboard.writeText(j.transcript); toast("Copied. Paste it into your caption."); return; }
     if (act === "covers") return openCovers(j);
     if (act === "editor") return window.openEditor && openEditor(j);
+    if (act === "report") return sendReport();
     if (act === "cancel") await api(`/api/jobs/${id}/cancel`, { method: "POST" });
     if (act === "remove") await api(`/api/jobs/${id}`, { method: "DELETE" });
     if (act === "rerender") { await api(`/api/jobs/${id}/rerender`, { method: "POST", body: JSON.stringify({ settings: S }) }); toast("Re-editing with your current style…"); }
@@ -475,7 +476,39 @@ $("#musicInput").addEventListener("change", async (e) => {
 });
 $("#musicRemove").addEventListener("click", async () => { S = await api("/api/music", { method: "DELETE" }); syncAll(); });
 $("#resetBtn").addEventListener("click", async () => { S = await api("/api/settings/reset", { method: "POST" }); syncAll(); toast("Style reset to defaults."); });
-$("#tourBtn").addEventListener("click", () => window.startTour && startTour());
+$("#tourBtn").addEventListener("click", () => { $("#helpMenu").removeAttribute("open"); window.startTour && startTour(); });
+$("#reportBtn").addEventListener("click", () => { $("#helpMenu").removeAttribute("open"); sendReport(); });
+document.addEventListener("click", (e) => { if (!e.target.closest("#helpMenu")) $("#helpMenu").removeAttribute("open"); });
+
+// ---------- problem report: logs + settings in one zip, to text to whoever looks after the app
+async function sendReport() {
+  toast("Making a problem report…");
+  try {
+    const r = await api("/api/report", { method: "POST" });
+    $("#sheet").innerHTML = `<h2>Problem report saved</h2>
+      <p>It's in your <b>${esc(r.folder)}</b> folder as <b>${esc(r.name)}</b>. Text or email it to whoever gave you Reel Studio, with a line about what went wrong.</p>
+      <p class="hint">It has the app's logs, your settings and a list of your reels with any errors. It doesn't include your videos or anything you said in them.</p>
+      <div class="foot"><span class="spacer"></span><button class="btn small" data-close>Done</button></div>`;
+    $("#sheetModal").classList.add("open");
+  } catch (err) { toast(errText(err)); }
+}
+window.sendReport = sendReport;
+
+// ---------- Instagram safe zone overlay (shared by the main preview and the editor)
+const SAFE_ZONE_HTML = `<div class="safezone" aria-hidden="true">
+  <div class="sz sz-top"><span>Instagram's top bar</span></div>
+  <div class="sz sz-right"><span>Buttons</span></div>
+  <div class="sz sz-bottom"><span>Name, caption and sound</span></div></div>`;
+window.SAFE_ZONE_HTML = SAFE_ZONE_HTML;
+function setSafe(on) {
+  document.body.classList.toggle("show-safe", on);
+  $$("[data-safe-toggle]").forEach((b) => { b.setAttribute("aria-pressed", String(on)); b.textContent = on ? "Hide what Instagram covers" : "Show what Instagram covers"; });
+  try { localStorage.setItem("rs-safe", on ? "1" : ""); } catch (_) {}
+}
+window.setSafe = setSafe;
+document.addEventListener("click", (e) => { if (e.target.closest("[data-safe-toggle]")) setSafe(!document.body.classList.contains("show-safe")); });
+$("#screen").insertAdjacentHTML("beforeend", SAFE_ZONE_HTML);
+try { setSafe(localStorage.getItem("rs-safe") === "1"); } catch (_) { setSafe(false); }
 document.addEventListener("keydown", (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "o" && !document.querySelector(".tour, .ed")) {
     e.preventDefault();

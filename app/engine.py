@@ -975,7 +975,7 @@ def finish(joined, newD, new_words, cut_points, s, work, out_dir, stem, cancel, 
                 himg = cap.render_hook_serif(hook, s.get("hook_font") or "Instrument Serif")
                 himg.save(hp)
                 # sit the words over the top of the head, so the head covers part of them
-                hy = int(max(H * 0.07, min(H * 0.40, head_top * H + H * 0.05 - himg.height / 2)))
+                hy = int(max(H * 0.12, min(H * 0.40, head_top * H + H * 0.05 - himg.height / 2)))
                 inputs += ["-loop", "1", "-framerate", str(FPS), "-t", f"{hs:.2f}", "-i", hp]
                 fc.append(f"[{idx}:v]format=rgba,fade=t=in:st=0:d=0.3:alpha=1,"
                           f"fade=t=out:st={max(0, hs - 0.35):.2f}:d=0.35:alpha=1[hk]")
@@ -999,7 +999,7 @@ def finish(joined, newD, new_words, cut_points, s, work, out_dir, stem, cancel, 
             else:
                 himg = cap.render_hook(hook, s["caption_font"], s["accent"])
             himg.save(hp)
-            hy = int(H * (0.40 if s["caption_position"] == "upper" else 0.11))
+            hy = int(H * (0.40 if s["caption_position"] == "upper" else 0.135))
             inputs += ["-loop", "1", "-framerate", str(FPS), "-t", f"{hs:.2f}", "-i", hp]
             fc.append(f"[{idx}:v]format=rgba,fade=t=in:st=0:d=0.18:alpha=1,"
                       f"fade=t=out:st={max(0, hs - 0.3):.2f}:d=0.3:alpha=1[hk]")
@@ -1019,7 +1019,7 @@ def finish(joined, newD, new_words, cut_points, s, work, out_dir, stem, cancel, 
         hp2 = os.path.join(work, "handle.png")
         cap.render_handle(handle, s["caption_font"]).save(hp2)
         inputs += ["-loop", "1", "-framerate", str(FPS), "-t", f"{newD:.3f}", "-i", hp2]
-        fc.append(f"{cur}[{idx}:v]overlay=0:{int(H * 0.855)}:eof_action=pass:format=auto[vwm]")
+        fc.append(f"{cur}[{idx}:v]overlay=0:{int(H * 0.77)}:eof_action=pass:format=auto[vwm]")
         cur = "[vwm]"
         idx += 1
     fc.append(f"{cur}format=yuv420p[vout]")

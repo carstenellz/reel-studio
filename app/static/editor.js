@@ -53,8 +53,10 @@
             <div class="ed-busy" id="edBusy" hidden><div class="spin" aria-hidden="true"></div><span>Rearranging clips…</span></div>
             <div class="hook" id="edHook" hidden><b></b></div>
             <div class="cap" id="edCap"></div>
+            ${window.SAFE_ZONE_HTML || ""}
           </div>
           <div class="ed-play"><button class="btn small" id="edPlay">Play</button><span id="edTime">0:00</span></div>
+          <button class="safe-toggle" data-safe-toggle aria-pressed="${document.body.classList.contains("show-safe")}">${document.body.classList.contains("show-safe") ? "Hide" : "Show"} what Instagram covers</button>
           <audio id="edMusic" preload="auto" loop></audio>
         </div>
         <div class="ed-right">
@@ -314,7 +316,7 @@
     const hook = (E.settings.hook_text || "").trim(), hs = E.settings.hook_style || "behind";
     const hk = $("#edHook");
     hk.hidden = !(hook && editedTime(t) < 3);
-    hk.className = "hook " + hs; hk.style.top = hs === "behind" ? "17%" : "11%";
+    hk.className = "hook " + hs; hk.style.top = hs === "behind" ? "17%" : E.settings.caption_position === "upper" ? "38%" : "13.5%";
     hk.querySelector("b").textContent = hook;
     hk.querySelector("b").style.fontFamily = hs === "behind" ? `"${E.settings.hook_font || "Instrument Serif"}", serif` : `"${E.settings.caption_font}"`;
   }

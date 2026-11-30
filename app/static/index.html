@@ -18,7 +18,10 @@
   </nav>
   <div class="spacer"></div>
   <button class="ghost" id="folderBtn" title="Choose where finished reels are saved">Save to: <span id="folderName">Movies/Reel Studio</span></button>
-  <button class="ghost" id="tourBtn" title="Show the walkthrough again">Tour</button>
+  <details class="more help-menu" id="helpMenu"><summary class="ghost" id="helpBtn">Help</summary><div class="menu">
+    <button id="tourBtn">Take the tour again</button>
+    <button id="reportBtn">Send a problem report</button>
+  </div></details>
   <button class="ghost" id="quitBtn">Quit</button>
 </header>
 
@@ -32,6 +35,7 @@
       <div class="handle" id="handle" hidden></div>
     </div></div>
     <p id="stageNote">This is how your captions and look will sit on the video.</p>
+    <button class="safe-toggle" data-safe-toggle aria-pressed="false">Show what Instagram covers</button>
   </section>
 
   <section>

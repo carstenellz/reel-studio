@@ -1,5 +1,8 @@
 # Changes
 
+## 2.3.0 (2026-11-30)
+New: Help > Send a problem report saves a file you can text when something goes wrong. Show what Instagram covers under the preview marks where Instagram's buttons and caption sit. Your @handle and hook titles now sit clear of them.
+
 ## 2.2.1 (2026-11-30)
 Setup and updates now work on Macs running older versions of macOS.
 

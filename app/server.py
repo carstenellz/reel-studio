@@ -1300,6 +1300,99 @@ def update_apply():
     return jsonify(ok=True)
 
 
+# ---------------------------------------------------------------- problem reports
+
+REPORT_PACKAGES = ("faster-whisper", "ctranslate2", "av", "onnxruntime", "numpy", "opencv-python-headless",
+                   "pillow", "flask", "imageio-ffmpeg", "tokenizers", "huggingface-hub")
+
+
+def _tail(path, limit):
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - limit))
+            data = f.read()
+        return (b"[...earlier lines left out...]\n" if size > limit else b"") + data
+    except OSError:
+        return b"(none)\n"
+
+
+def report_info():
+    import platform
+    from importlib import metadata
+    lines = [f"Reel Studio {VERSION}", f"Running from: {HERE}",
+             f"Started via supervisor: {UPD.managed}",
+             f"Made: {time.strftime('%Y-%m-%d %H:%M:%S %Z')}",
+             f"macOS: {platform.mac_ver()[0] or platform.platform()}  chip: {platform.machine()}",
+             f"Python: {sys.version.split()[0]} ({sys.executable})"]
+    for name in REPORT_PACKAGES:
+        try:
+            lines.append(f"  {name} {metadata.version(name)}")
+        except Exception:
+            lines.append(f"  {name} (not installed)")
+    try:
+        ff = engine.ffmpeg()
+        first = subprocess.run([ff, "-version"], capture_output=True, text=True, timeout=10).stdout.splitlines()[:1]
+        lines.append(f"ffmpeg: {ff} {first[0] if first else ''}")
+    except Exception as e:
+        lines.append(f"ffmpeg: problem: {e!r}")
+    try:
+        st = shutil.disk_usage(HOME)
+        lines.append(f"Free disk space: {st.free / 1e9:.1f} GB")
+    except OSError:
+        pass
+    lines.append(f"Updates: {json.dumps(UPD.status())}")
+    try:
+        lines.append(f"Downloaded versions: {sorted(os.listdir(os.path.join(HOME, 'versions')))}")
+    except OSError:
+        pass
+    return "\n".join(lines) + "\n"
+
+
+def report_jobs():
+    """What each reel was doing and any error, without transcripts or anything that was said."""
+    out = []
+    for jid in order:
+        j = jobs.get(jid)
+        if not j:
+            continue
+        r = dict(j.get("result") or {})
+        for k in ("transcript", "words"):
+            r.pop(k, None)
+        out.append(dict(id=jid, name=j.get("name"), kind=j.get("kind"), status=j.get("status"), stage=j.get("stage"),
+                        error=j.get("error"), created=j.get("created"), elapsed=j.get("elapsed"),
+                        clips=len(j.get("parts") or j.get("clips") or []) or None,
+                        settings={k: v for k, v in (j.get("settings") or {}).items() if k not in ("custom_words", "hook_text", "handle")},
+                        result=r))
+    return json.dumps(out, indent=1, default=str)
+
+
+@app.post("/api/report")
+def make_report():
+    import zipfile
+    folder = os.path.expanduser("~/Downloads")
+    if not os.path.isdir(folder):
+        folder = HOME
+    name = f"Reel Studio report {time.strftime('%Y-%m-%d %H%M')}.zip"
+    path = os.path.join(folder, name)
+    try:
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("about this Mac.txt", report_info())
+            z.writestr("setup.log", _tail(os.path.join(HOME, "setup.log"), 300_000))
+            z.writestr("app.log", _tail(os.path.join(HOME, "server.log"), 600_000))
+            z.writestr("reels.json", report_jobs())
+            s = load_settings()
+            z.writestr("settings.json", json.dumps({k: v for k, v in s.items() if k not in ("custom_words",)}, indent=1))
+    except OSError as e:
+        log(f"report failed: {e!r}")
+        return jsonify(error="Couldn't save the report. Check there's free space on your Mac."), 500
+    log(f"problem report saved to {path}")
+    if engine.IS_MAC:
+        subprocess.Popen(["open", "-R", path])
+    return jsonify(ok=True, path=path, name=name, folder=os.path.basename(folder))
+
+
 @app.post("/api/quit")
 def quit_app():
     threading.Timer(0.4, lambda: os._exit(0)).start()
