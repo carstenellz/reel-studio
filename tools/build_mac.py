@@ -19,8 +19,11 @@ def main():
     app = os.path.join(stage, "Reel Studio.app", "Contents")
     os.makedirs(os.path.join(app, "MacOS"))
     os.makedirs(os.path.join(app, "Resources"))
-    shutil.copy(os.path.join(ROOT, "mac", "launcher.sh"), os.path.join(app, "MacOS", "Reel Studio"))
-    os.chmod(os.path.join(app, "MacOS", "Reel Studio"), 0o755)
+    # a tiny native (universal) program starts launcher.sh, so macOS never asks for Rosetta
+    shutil.copy(os.path.join(ROOT, "mac", "stub", "Reel Studio"), os.path.join(app, "MacOS", "Reel Studio"))
+    shutil.copy(os.path.join(ROOT, "mac", "launcher.sh"), os.path.join(app, "MacOS", "launcher.sh"))
+    for f in ("Reel Studio", "launcher.sh"):
+        os.chmod(os.path.join(app, "MacOS", f), 0o755)
     plist = open(os.path.join(ROOT, "mac", "Info.plist")).read()
     import re
     plist = re.sub(r"(<key>CFBundle(?:Short)?Version(?:String)?</key><string>)[^<]*", rf"\g<1>{version}", plist)

@@ -19,7 +19,7 @@ If an update doesn't start, the app goes back to the previous version automatica
 | Path | What it is |
 | --- | --- |
 | `app/` | The app: Python server, video engine, and the browser UI in `app/static/` |
-| `mac/` | The Mac wrapper: launcher script, `Info.plist`, icon, and `boot/boot.py`, which starts the newest installed version |
+| `mac/` | The Mac wrapper: a tiny universal starter (`stub/`, so macOS never asks for Rosetta), the launcher script, `Info.plist`, icon, and `boot/boot.py`, which starts the newest installed version |
 | `releases/` | One zip of `app/` per published version |
 | `latest.json` | The version every installed copy checks for |
 | `tools/release.py` | Publishes a new version |
