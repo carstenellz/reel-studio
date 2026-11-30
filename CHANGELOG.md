@@ -1,5 +1,8 @@
 # Changes
 
+## 2.2.1 (2026-11-30)
+Setup and updates now work on Macs running older versions of macOS.
+
 ## 2.2.0 (2026-11-30)
 Combine clips: drop several videos at once and join them into one reel. In the editor each clip has its own color, and you can drag clips to reorder them or leave one out.
 

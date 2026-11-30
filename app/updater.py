@@ -161,9 +161,9 @@ class Updater:
         uv = os.path.join(self.home, "bin", "uv")
         self.log("update needs new packages, installing")
         if os.path.exists(uv):
-            cmd = [uv, "pip", "install", "--python", sys.executable, "-r", new]
+            cmd = [uv, "pip", "install", "--no-build", "--python", sys.executable, "-r", new]
         else:
-            cmd = [sys.executable, "-m", "pip", "install", "-r", new]
+            cmd = [sys.executable, "-m", "pip", "install", "--only-binary", ":all:", "-r", new]
         env = dict(os.environ, UV_CACHE_DIR=os.path.join(self.home, "cache"), UV_NO_PROGRESS="1",
                    UV_PYTHON_INSTALL_DIR=os.path.join(self.home, "python"))
         r = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=1800)

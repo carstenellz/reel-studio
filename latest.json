@@ -1,8 +1,8 @@
 {
-  "version": "2.2.0",
-  "url": "releases/app-2.2.0.zip",
-  "sha256": "51211dff510bf99eb8e9d08099d992579ca822fe2da4f4481f6853b18da4b8e3",
-  "size": 1173109,
-  "notes": "Combine clips: drop several videos at once and join them into one reel. In the editor each clip has its own color, and you can drag clips to reorder them or leave one out.",
-  "published": "2026-11-30T17:28:43Z"
+  "version": "2.2.1",
+  "url": "releases/app-2.2.1.zip",
+  "sha256": "deb5d177be3c4d71332503a7351937ccf408a9d21895798b44f7fddca38e287f",
+  "size": 1173230,
+  "notes": "Setup and updates now work on Macs running older versions of macOS.",
+  "published": "2026-11-30T20:04:46Z"
 }

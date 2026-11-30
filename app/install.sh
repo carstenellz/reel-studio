@@ -113,8 +113,11 @@ fi
 page 1
 
 # 2. packages
-"$UV" pip install --python "$SUPPORT/venv/bin/python" -r "$APP/requirements.txt" \
-  || fail 1 "Couldn't install the video and speech tools."
+# --no-build: only ready-made packages, so uv picks versions built for this macOS instead of
+# trying to compile one (which needs developer tools nobody has)
+"$UV" pip install --no-build --python "$SUPPORT/venv/bin/python" -r "$APP/requirements.txt" \
+  || fail 1 "Couldn't install the video and speech tools." \
+    "Check your internet connection, then open Reel Studio again to retry. If it keeps happening, send the setup.log file to whoever gave you the app."
 "$SUPPORT/venv/bin/python" -c "
 import sys; sys.path.insert(0, sys.argv[1])
 import engine; print('ffmpeg:', engine.ffmpeg()); engine.self_test(); print('video tools OK')
