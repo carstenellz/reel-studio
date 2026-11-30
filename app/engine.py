@@ -822,6 +822,122 @@ def _concat(files, out, cancel):
     return out
 
 
+# ---------------------------------------------------------------- combining clips
+
+def _even(x):
+    return max(2, int(round(x / 2)) * 2)
+
+
+def combine_target(infos):
+    """Pick one frame size for clips filmed separately: the shape most of the footage has."""
+    portrait_time = sum(i["duration"] for i in infos if i["height"] >= i["width"])
+    landscape_time = sum(i["duration"] for i in infos) - portrait_time
+    portrait = portrait_time >= landscape_time
+    ref = next(i for i in infos if (i["height"] >= i["width"]) == portrait)
+    w, h = ref["width"], ref["height"]
+    limit = 1920 if portrait else 3840        # portrait reels never need more than 1080x1920
+    k = min(1.0, limit / max(w, h))
+    return _even(w * k), _even(h * k)
+
+
+def _fit_filter(info, W, H, blur_fill):
+    """Scale one clip onto the shared W x H canvas: fill it, or (when the shape is very different) sit it on a blurred copy."""
+    pre = hdr_filter(info.get("hdr"))
+    pre = (pre + ",") if pre else ""
+    if not blur_fill:
+        return (f"[0:v]{pre}scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1,"
+                f"fps={FPS},format=yuv420p[v]")
+    return (f"[0:v]{pre}split[a][b];"
+            f"[a]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},boxblur=30:3,eq=brightness=-0.06[bg];"
+            f"[b]scale={W}:{H}:force_original_aspect_ratio=decrease,setsar=1[fg];"
+            f"[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,fps={FPS},format=yuv420p[v]")
+
+
+def clip_layout(infos, frame="crop"):
+    """The shared canvas for a set of clips, and how each one sits on it (fill, or on a blurred copy)."""
+    W, H = combine_target(infos)
+    portrait_canvas = H >= W
+    blurs = []
+    for info in infos:
+        portrait_clip = info["height"] >= info["width"]
+        if portrait_clip == portrait_canvas:
+            # same shape: fill, unless the proportions differ a lot (e.g. 4:3 in a 9:16 canvas)
+            blurs.append(abs((info["width"] / info["height"]) / (W / H) - 1) > 0.45)
+        elif portrait_canvas:
+            blurs.append(frame == "blur")  # a sideways clip in a vertical reel: crop to the middle like usual
+        else:
+            blurs.append(True)  # a vertical clip among sideways ones: never chop the head off
+    return W, H, blurs
+
+
+def normalize_clip(src, info, W, H, blur, out, cancel=None, on_progress=None):
+    """One clip onto the shared canvas at 30 fps with 48 kHz stereo sound. Returns its exact length."""
+    d = max(1, round(info["duration"] * FPS)) / FPS  # whole frames, so sound and picture stay in step when joined
+    cmd = [ffmpeg(), "-y", "-v", "error", *hw_decode_args(), "-i", src]
+    if not info["has_audio"]:
+        cmd += ["-f", "lavfi", "-t", f"{d:.4f}", "-i", "anullsrc=r=48000:cl=stereo"]
+    ain = "[0:a:0]" if info["has_audio"] else "[1:a]"
+    fc = (_fit_filter(info, W, H, blur).replace(f"fps={FPS},", f"fps={FPS},tpad=stop_mode=clone:stop_duration=0.2,") + ";"
+          f"{ain}aresample=48000,aformat=sample_fmts=s16:channel_layouts=stereo,apad=whole_dur={d:.4f}[a]")
+    tmp = out + ".partial.mkv"
+    cmd += ["-filter_complex", fc, "-map", "[v]", "-map", "[a]", "-frames:v", str(round(d * FPS)),
+            *intermediate_codec(), "-c:a", "pcm_s16le", "-t", f"{d:.4f}", tmp]
+    try:
+        _run_with_hw_fallback(cmd, d, on_progress or (lambda f: None), cancel or threading.Event())
+        os.replace(tmp, out)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+    return d
+
+
+def concat_parts(parts, out, cancel=None):
+    """Join normalized clips (from normalize_clip) into one mp4 that browsers can play."""
+    lst = out + ".txt"
+    tmp = out + ".partial.mp4"
+    with open(lst, "w") as f:
+        for p_ in parts:
+            f.write(f"file {cap.concat_quote(p_)}\n")
+    try:
+        run([ffmpeg(), "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", lst, "-c:v", "copy",
+             "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", tmp], cancel=cancel)
+        os.replace(tmp, out)
+    finally:
+        for x in (lst, tmp):
+            if os.path.exists(x):
+                os.remove(x)
+    return out
+
+
+def join_clips(paths, out, settings=None, cancel=None, on_progress=None):
+    """Join clips filmed separately into one source file (in order), evening out size, color, frame rate and sound."""
+    s = settings_with_defaults(settings)
+    cancel = cancel or threading.Event()
+    infos = []
+    for k, p_ in enumerate(paths):
+        try:
+            infos.append(probe(p_))
+        except EditError as e:
+            raise EditError(f"Clip {k + 1} ({os.path.basename(p_)}): {e}") from None
+    W, H, blurs = clip_layout(infos, s["frame"])
+    total = sum(i["duration"] for i in infos) or 1
+    work = tempfile.mkdtemp(prefix="join-", dir=_workroot())
+    try:
+        parts, done, durs = [], 0.0, []
+        for k, (p_, info) in enumerate(zip(paths, infos)):
+            part = os.path.join(work, f"part_{k:03d}.mkv")
+            d = info["duration"]
+            durs.append(normalize_clip(p_, info, W, H, blurs[k], part, cancel,
+                                       lambda f, base=done, d=d: on_progress and on_progress(min(0.97, (base + f * d) / total))))
+            done += d
+            parts.append(part)
+        concat_parts(parts, out, cancel)
+        if on_progress:
+            on_progress(1.0)
+        return dict(path=out, width=W, height=H, durations=durs, clips=len(paths))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
 def finish(joined, newD, new_words, cut_points, s, work, out_dir, stem, cancel, pr, shots=False):
     """Everything on top of the cut: zooms, hook title, captions, handle, sounds, music, covers."""
     import fx

@@ -42,6 +42,8 @@ MAKING A REEL
 1. Pick your caption style, colors and look. The phone on the left
    shows how it will look. Your choices are remembered.
 2. Drop clips onto the page (or click "Choose videos", or press ⌘O).
+   Several clips at once? Choose "Combine into one reel" to join them
+   (drag them into order first), or "Make separate reels" for one each.
 3. Finished reels save to Movies > Reel Studio (change it with "Save to"
    at the top), each with 3 cover images, a captions file (.srt) and
    a transcript. You get a Mac notification when everything's done.
@@ -58,6 +60,10 @@ On a finished reel:
     Drag the yellow handles on the timeline to trim the start and end.
     Swap captions, font, music or the hook, then press Render once.
     Space plays and pauses, ⌘Z undoes.
+    Joined from several clips? Each clip has its own color in the
+    transcript and along the bottom. Drag the clips to reorder them,
+    press × on one to leave it out, or + to bring it back. Your cuts
+    stay with each clip.
 - Covers: the three cover options. On Instagram choose Edit cover,
   then "Add from camera roll".
 - More: download, show in Finder, copy what you said (for your post

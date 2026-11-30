@@ -45,3 +45,44 @@
   .ed-phone { height: 46vh; }
   .ed-top h2 { max-width: 100%; }
 }
+
+/* ---------- clips (a reel joined from several videos) */
+.clips-hint { color: var(--ink); }
+.clip-words { border-left: 5px solid var(--c); padding: 2px 0 6px 14px; margin: 0 0 14px; }
+.clip-words:last-child { margin-bottom: 0; }
+.clip-head { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; font: 700 13px/1.2 "DM Sans", sans-serif;
+  color: #fff; background: var(--c); border-radius: 999px; padding: 4px 11px; margin-bottom: 2px; }
+.clip-head span { font-weight: 500; opacity: .85; font-variant-numeric: tabular-nums; }
+.clip-head:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+.nospeech { color: var(--muted); font-size: 15px; font-style: italic; }
+
+.ed-clips-row { display: flex; gap: 12px; align-items: stretch; margin-bottom: 10px; }
+.ed-clips { flex: 1; display: flex; gap: 4px; min-width: 0; touch-action: none; }
+.ed-clips .clip { position: relative; flex-basis: 0; min-width: 64px; height: 64px; border-radius: 10px; overflow: hidden; cursor: grab;
+  background: var(--c); color: #fff; display: flex; align-items: flex-end; user-select: none; -webkit-user-select: none;
+  box-shadow: inset 0 0 0 2px var(--c); transition: box-shadow .15s; }
+.ed-clips .clip .film { position: absolute; inset: 6px 0 0 0; background-size: auto 100%; background-repeat: repeat-x; background-position: left center; }
+.ed-clips .clip::after { content: ""; position: absolute; inset: 0 0 auto 0; height: 6px; background: var(--c); }
+.ed-clips .clip .txt { position: relative; padding: 14px 8px 5px; font-size: 12.5px; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  text-shadow: 0 1px 2px rgba(0,0,0,.5); width: 100%; background: linear-gradient(transparent, color-mix(in srgb, var(--c) 85%, #000)); }
+.ed-clips .clip .txt b { font-family: Montserrat; font-weight: 900; font-size: 15px; margin-right: 3px; }
+.ed-clips .clip .txt small { display: block; opacity: .9; font-variant-numeric: tabular-nums; }
+.ed-clips .clip .x { all: unset; position: absolute; top: 4px; right: 4px; width: 20px; height: 20px; border-radius: 50%; text-align: center;
+  line-height: 19px; font-size: 15px; background: rgba(0,0,0,.35); color: #fff; cursor: pointer; opacity: 0; transition: opacity .12s; }
+.ed-clips .clip:hover .x, .ed-clips .clip:focus-within .x, .ed-clips .clip .x:focus-visible { opacity: 1; }
+.ed-clips .clip .x:hover { background: rgba(0,0,0,.6); }
+.ed-clips .clip.playing { box-shadow: inset 0 0 0 3px var(--accent); }
+.ed-clips .clip:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+.ed-clips .clip.dragging { cursor: grabbing; z-index: 2; box-shadow: 0 0 0 3px var(--ink), 0 14px 30px -12px rgba(33,23,47,.6); transform: translateY(-4px); }
+.ed-clips.sorting .clip:not(.dragging) { opacity: .8; }
+.ed-off { display: flex; flex-direction: column; gap: 4px; justify-content: center; max-width: 220px; font-size: 12px; color: var(--muted); }
+.ed-off:empty { display: none; }
+.ed-off .off-clip { all: unset; cursor: pointer; font-size: 12.5px; padding: 3px 10px; border-radius: 999px; border: 2px dashed var(--c); color: var(--ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ed-off .off-clip:hover, .ed-off .off-clip:focus-visible { background: var(--soft); }
+.ed-track .band { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--c) 16%, transparent); pointer-events: none; }
+.ed-track .band i { position: absolute; left: -1px; top: -4px; bottom: -4px; width: 2px; background: var(--ink); opacity: .55; }
+.ed-busy { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 10px; background: rgba(33,23,47,.72);
+  color: #fff; font-size: 14px; z-index: 3; }
+.ed-busy .spin { border-color: rgba(255,255,255,.25); border-top-color: #fff; margin: 0; }
+.ed.arranging .ed-clips, .ed.arranging .ed-off { pointer-events: none; opacity: .6; }

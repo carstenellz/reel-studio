@@ -1,8 +1,8 @@
 {
-  "version": "2.1.0",
-  "url": "releases/app-2.1.0.zip",
-  "sha256": "cec2bd2edd33643023c0b56980eee432345209eb5f3c236c8a209b5db16ab1e6",
-  "size": 1163836,
-  "notes": "Reel Studio now updates itself. New versions download in the background and install with one click.",
-  "published": "2026-11-30T16:22:03Z"
+  "version": "2.2.0",
+  "url": "releases/app-2.2.0.zip",
+  "sha256": "51211dff510bf99eb8e9d08099d992579ca822fe2da4f4481f6853b18da4b8e3",
+  "size": 1173109,
+  "notes": "Combine clips: drop several videos at once and join them into one reel. In the editor each clip has its own color, and you can drag clips to reorder them or leave one out.",
+  "published": "2026-11-30T17:28:43Z"
 }

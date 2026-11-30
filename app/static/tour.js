@@ -7,7 +7,7 @@
     { target: "#tabs", title: "Three things you can make",
       body: "<b>Reels</b> edits talking-to-camera clips. <b>Vlog</b> takes a voiceover plus a handful of clips and cuts them together to what you're saying. <b>Carousel</b> turns your words and photos into branded slides." },
     { target: "#drop", tab: "reels", title: "Start by adding clips",
-      body: "Drag videos from Finder or Photos onto this box, or click <b>Choose videos</b> (shortcut: ⌘O). Add several at once and they're edited one after another." },
+      body: "Drag videos from Finder or Photos onto this box, or click <b>Choose videos</b> (shortcut: ⌘O). Add several at once and you can make one reel from each, or join them into one." },
     { target: ".stage .phone", tab: "reels", title: "Live preview",
       body: "This phone shows how your captions, hook title, @handle and color look will sit on the video. It updates as you change settings." },
     { target: "#presets", tab: "reels", title: "Saved styles",

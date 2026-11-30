@@ -5,6 +5,9 @@
   let raf = 0, planTimer = 0;
 
   const CHUNK = { pop: 3, boxed: 4, clean: 7, none: 0 };
+  // one color per clip, so it's always clear which video a word or a moment came from
+  const CLIP_COLORS = ["#7C5CFF", "#F2742B", "#14A06B", "#2E7CF6", "#E0457B", "#B88A00", "#0098A6", "#8C5A3C"];
+  const clipColor = (id) => CLIP_COLORS[(parseInt(String(id).replace(/\D/g, ""), 10) || 0) % CLIP_COLORS.length];
 
   function el(html) { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstElementChild; }
 
@@ -18,6 +21,7 @@
       edits: { drop: new Set(data.edits.drop || []), keep: new Set(data.edits.keep || []), trim: data.edits.trim || null },
       fixed: Object.assign({}, data.fixed || {}), settings: Object.assign({}, data.settings), music,
       pending: null, drag: null, lastClick: -1,
+      parts: data.parts || null, arranged: data.arranged || 0, busy: false,
     };
     build();
   };
@@ -45,7 +49,8 @@
       <div class="ed-main">
         <div class="ed-left">
           <div class="ed-phone">
-            <video id="edVideo" playsinline preload="auto" src="/source/${E.job.id}"></video>
+            <video id="edVideo" playsinline preload="auto" src="/source/${E.job.id}?v=${E.arranged}"></video>
+            <div class="ed-busy" id="edBusy" hidden><div class="spin" aria-hidden="true"></div><span>Rearranging clips…</span></div>
             <div class="hook" id="edHook" hidden><b></b></div>
             <div class="cap" id="edCap"></div>
           </div>
@@ -53,6 +58,7 @@
           <audio id="edMusic" preload="auto" loop></audio>
         </div>
         <div class="ed-right">
+          ${E.parts ? `<p class="hint clips-hint">Each color is a different clip. Drag the clips along the bottom to change their order, or press × to leave one out.</p>` : ""}
           <p class="hint">Tap a word to cut it, and tap again to bring it back. Drag across words to cut a whole run. Double-click a word to fix its spelling. Faded words were cut for you (ums, retakes); tap one to keep it.</p>
           <div class="ed-words" id="edWords" tabindex="0" aria-label="Transcript"></div>
           <div class="ed-quick">
@@ -64,6 +70,7 @@
         </div>
       </div>
       <div class="ed-tl">
+        ${E.parts ? `<div class="ed-clips-row"><div class="ed-clips" id="edClips" role="list" aria-label="Clips in order. Drag to reorder, or focus one and use the arrow keys."></div><div class="ed-off" id="edOff"></div></div>` : ""}
         <div class="ed-track" id="edTrack" aria-label="Timeline. Drag the yellow handles to trim the start and end."></div>
         <div class="ed-tl-labels"><span id="edTlStart">0:00</span><span>Drag the yellow handles to trim the start and end. Click to jump.</span><span id="edTlEnd"></span></div>
       </div>
@@ -90,9 +97,18 @@
     words.addEventListener("pointerover", onOver);
     document.addEventListener("pointerup", onUp);
     words.addEventListener("dblclick", onDbl);
+    words.addEventListener("click", (e) => { const h = e.target.closest("[data-seek]"); if (h) seekTo(Number(h.dataset.seek) + 0.01); });
     document.addEventListener("keydown", onKey, true);
     const track = $("#edTrack");
     track.addEventListener("pointerdown", onTrackDown);
+    if (E.parts) {
+      const clips = $("#edClips");
+      makeSortable(clips, ".clip", "x", (ids) => arrange(ids, offIds()));
+      clips.addEventListener("click", onClipClick);
+      clips.addEventListener("keydown", onClipKey);
+      $("#edOff").addEventListener("click", onClipClick);
+      renderClips();
+    }
     syncQuick(); setMusic(); renderWords(); renderTimeline(); updateLen(); frame();
     $("#edPlay").focus();
   }
@@ -113,15 +129,26 @@
     return "w" + (y === "you" ? " you" : y === "trim" ? " trim" : y ? " auto" : "") + ((i in E.fixed || String(i) in E.fixed) ? " fixed" : "");
   }
   function label(y) { return { filler: "Cut automatically: filler word. Tap to keep it.", retake: "Cut automatically: an earlier take you redid. Tap to keep it.", you: "You cut this. Tap to bring it back.", trim: "Outside the trim handles." }[y] || "Tap to cut"; }
-  function renderWords() {
+  function wordSpans(a, b) {
     const parts = [];
-    let prevEnd = 0;
-    E.words.forEach(([t, s], i) => {
-      if (i && s - prevEnd > 0.9) parts.push(`<br>`);  // long pause -> new line, easier to scan
+    let prevEnd = null;
+    for (let i = a; i < b; i++) {
+      const [t, s, e] = E.words[i];
+      if (prevEnd !== null && s - prevEnd > 0.9) parts.push(`<br>`);  // long pause -> new line, easier to scan
       parts.push(`<span class="${cls(i)}" data-i="${i}" title="${label(E.why[i])}">${esc(E.fixed[i] || t)}</span>`);
-      prevEnd = E.words[i][2];
-    });
-    $("#edWords").innerHTML = parts.join(" ");
+      prevEnd = e;
+    }
+    return parts.join(" ");
+  }
+  function onClips() { return (E.parts || []).filter((p) => !p.off); }
+  function offIds() { return (E.parts || []).filter((p) => p.off).map((p) => p.id); }
+  function renderWords() {
+    if (!E.parts) { $("#edWords").innerHTML = wordSpans(0, E.words.length); return; }
+    $("#edWords").innerHTML = onClips().map((p, k) => `
+      <div class="clip-words" style="--c:${clipColor(p.id)}" data-clip="${p.id}">
+        <button class="clip-head" data-seek="${p.start}" title="Jump to this clip">${k + 1} · ${esc(p.name)} <span>${fmt(p.end - p.start)}</span></button>
+        <div>${p.words[1] > p.words[0] ? wordSpans(p.words[0], p.words[1]) : `<span class="nospeech">No speech in this clip</span>`}</div>
+      </div>`).join("");
   }
   function refreshWord(i) { const s = $(`#edWords [data-i="${i}"]`); if (s) { s.className = cls(i); s.title = label(E.why[i]); s.textContent = E.fixed[i] || E.words[i][0]; } }
 
@@ -280,6 +307,10 @@
     $$("#edWords .now").forEach((x) => x.classList.remove("now"));
     if (now >= 0 && !E.why[now]) $(`#edWords [data-i="${now}"]`)?.classList.add("now");
     drawCap(t);
+    if (E.parts) {
+      const cur = onClips().find((p) => t >= p.start - 0.001 && t < p.end);
+      $$("#edClips .clip").forEach((c) => c.classList.toggle("playing", !!cur && c.dataset.id === cur.id));
+    }
     const hook = (E.settings.hook_text || "").trim(), hs = E.settings.hook_style || "behind";
     const hk = $("#edHook");
     hk.hidden = !(hook && editedTime(t) < 3);
@@ -323,7 +354,9 @@
         <div class="handle-t" data-h="1" role="slider" tabindex="0" aria-label="Trim end" aria-valuemin="0"></div>`;
     }
     const [ta, tb] = E.edits.trim || [0, D];
-    tr.querySelector(".segs").innerHTML = E.segs.map(([a, b]) => `<div class="seg" style="left:${pct(a)};width:${(b - a) / D * 100}%"></div>`).join("");
+    const bands = E.parts ? onClips().map((p, k) => `<div class="band" style="left:${pct(p.start)};width:${(p.end - p.start) / D * 100}%;--c:${clipColor(p.id)}">${k ? "<i></i>" : ""}</div>`).join("") : "";
+    const colorAt = (t) => { if (!E.parts) return ""; const p = onClips().find((q) => t >= q.start - 0.001 && t < q.end); return p ? `background:${clipColor(p.id)};` : ""; };
+    tr.querySelector(".segs").innerHTML = bands + E.segs.map(([a, b]) => `<div class="seg" style="${colorAt((a + b) / 2)}left:${pct(a)};width:${(b - a) / D * 100}%"></div>`).join("");
     tr.querySelector(".d0").style.width = pct(ta);
     tr.querySelector(".d1").style.left = pct(tb);
     tr.querySelector(".ph").style.left = pct($("#edVideo").currentTime || 0);
@@ -369,6 +402,70 @@
     updateTimelineFromLocal();
   }
 
+  // ---------- clips (reels joined from several videos)
+  function renderClips() {
+    const box = $("#edClips"); if (!box) return;
+    const on = onClips(), total = on.reduce((t, p) => t + (p.end - p.start), 0) || 1;
+    box.innerHTML = on.map((p, k) => `
+      <div class="clip" role="listitem" tabindex="0" data-id="${p.id}" style="--c:${clipColor(p.id)};flex-grow:${((p.end - p.start) / total).toFixed(4)}"
+           aria-label="Clip ${k + 1}: ${esc(p.name)}, ${fmt(p.end - p.start)}. Arrow keys move it.">
+        <span class="film" style="background-image:url('/api/jobs/${E.job.id}/parts/${p.id}/thumb')"></span>
+        <span class="txt"><b>${k + 1}</b> ${esc(p.name)}<small>${fmt(p.end - p.start)}</small></span>
+        ${on.length > 1 ? `<button class="x" data-off="${p.id}" aria-label="Leave ${esc(p.name)} out" title="Leave this clip out">×</button>` : ""}
+      </div>`).join("");
+    const off = (E.parts || []).filter((p) => p.off);
+    $("#edOff").innerHTML = off.length ? `<span>Left out</span>` + off.map((p) => `
+      <button class="off-clip" data-on="${p.id}" style="--c:${clipColor(p.id)}" title="Put ${esc(p.name)} back at the end">+ ${esc(p.name)}</button>`).join("") : "";
+  }
+  function currentOrder() { return (E.parts || []).map((p) => p.id); }
+  function onClipClick(e) {
+    if (E.busy) return;
+    const offB = e.target.closest("[data-off]"), onB = e.target.closest("[data-on]");
+    if (offB) {
+      const id = offB.dataset.off;
+      arrange(currentOrder(), [...offIds(), id]);
+      toast("Clip left out. Press + under the timeline to bring it back.");
+    } else if (onB) {
+      // back in, at the end of the clips that are on
+      const id = onB.dataset.on, ord = currentOrder().filter((x) => x !== id);
+      const lastOn = ord.map((x) => E.parts.find((p) => p.id === x)).filter((p) => !p.off).pop();
+      ord.splice(lastOn ? ord.indexOf(lastOn.id) + 1 : 0, 0, id);
+      arrange(ord, offIds().filter((x) => x !== id));
+    } else {
+      const c = e.target.closest(".clip"); if (!c) return;
+      const p = E.parts.find((q) => q.id === c.dataset.id); if (p) seekTo(p.start + 0.01);
+    }
+  }
+  function onClipKey(e) {
+    const c = e.target.closest(".clip"); if (!c || E.busy) return;
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault(); e.stopPropagation();
+    const ids = onClips().map((p) => p.id), i = ids.indexOf(c.dataset.id), j = i + (e.key === "ArrowLeft" ? -1 : 1);
+    if (j < 0 || j >= ids.length) return;
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    arrange(ids, offIds()).then(() => $(`#edClips .clip[data-id="${c.dataset.id}"]`)?.focus());
+  }
+  async function arrange(order, off, record = true) {
+    // the server keeps each clip's cuts and spelling fixes with that clip, so nothing is lost
+    const full = [...order, ...currentOrder().filter((id) => !order.includes(id))];
+    const prev = { order: currentOrder(), off: offIds() };
+    E.busy = true; $("#edBusy").hidden = false; $(".ed").classList.add("arranging");
+    const v = $("#edVideo"); v.pause();
+    const body = { order: full, off, edits: { drop: [...E.edits.drop], keep: [...E.edits.keep], trim: E.edits.trim }, fixed: E.fixed, settings: E.settings };
+    try {
+      const d = await api(`/api/jobs/${E.job.id}/arrange`, { method: "POST", body: JSON.stringify(body) });
+      if (!E) return;
+      if (record) { E.history.push({ arrange: prev }); $("#edUndo").disabled = false; }
+      E.dirty = true; E.arrangedHere = true;
+      Object.assign(E, { words: d.words, why: d.why, segs: d.segs, D: d.source_duration, duration: d.duration, over: d.over_target,
+        maxLen: d.max_length, parts: d.parts, arranged: d.arranged, fixed: Object.assign({}, d.fixed || {}),
+        edits: { drop: new Set(d.edits.drop || []), keep: new Set(d.edits.keep || []), trim: d.edits.trim || null } });
+      v.src = `/source/${E.job.id}?v=${E.arranged}`;
+      renderWords(); renderClips(); renderTimeline(); updateLen(); frame();
+    } catch (err) { toast(errText(err)); renderClips(); }
+    finally { if (E) { E.busy = false; $("#edBusy").hidden = true; $(".ed")?.classList.remove("arranging"); } }
+  }
+
   // ---------- keys, undo, reset, render, close
   function onKey(e) {
     if (!E) return;
@@ -388,6 +485,7 @@
   }
   function undo() {
     const s = E.history.pop(); if (!s) return;
+    if (s.arrange) { $("#edUndo").disabled = !E.history.length; arrange(s.arrange.order, s.arrange.off, false); return; }
     E.edits.drop = new Set(s.drop); E.edits.keep = new Set(s.keep); E.edits.trim = s.trim; E.fixed = s.fixed; E.why = s.why;
     $("#edUndo").disabled = !E.history.length;
     renderWords(); updateTimelineFromLocal(); requestPlan();
@@ -407,7 +505,7 @@
   }
   function close() {
     if (!E) return;
-    if (E.dirty && !confirm("Close the editor without rendering? Your changes here won't be kept.")) return;
+    if (E.dirty && !confirm(E.arrangedHere ? "Close the editor without rendering? Your finished reel won't change until you render." : "Close the editor without rendering? Your changes here won't be kept.")) return;
     cancelAnimationFrame(raf); clearTimeout(planTimer);
     const v = $("#edVideo"); if (v) { v.pause(); v.removeAttribute("src"); v.load(); }
     $("#edMusic")?.pause();

@@ -123,9 +123,101 @@ function drawCaption() {
 setInterval(() => { tick++; drawCaption(); }, 420);
 
 // ---------- reels: uploads
+// Drag to reorder (pointer based, so it works the same with a mouse or a trackpad). axis "y" or "x".
+function makeSortable(box, itemSel, axis, onDrop) {
+  box.addEventListener("pointerdown", (e) => {
+    const item = e.target.closest(itemSel);
+    if (!item || e.button !== 0 || e.target.closest("button, input, a, select")) return;
+    const start = axis === "x" ? e.clientX : e.clientY;
+    let dragging = false;
+    const before = [...box.querySelectorAll(itemSel)].map((x) => x.dataset.id).join();
+    const move = (ev) => {
+      const pos = axis === "x" ? ev.clientX : ev.clientY;
+      if (!dragging) {
+        if (Math.abs(pos - start) < 5) return;
+        dragging = true; item.classList.add("dragging"); box.classList.add("sorting");
+        try { item.setPointerCapture(e.pointerId); } catch (_) {}
+      }
+      ev.preventDefault();
+      for (const other of box.querySelectorAll(itemSel)) {
+        if (other === item) continue;
+        const r = other.getBoundingClientRect();
+        const lo = axis === "x" ? r.left : r.top, size = axis === "x" ? r.width : r.height;
+        if (pos > lo && pos < lo + size) {
+          box.insertBefore(item, pos < lo + size / 2 ? other : other.nextElementSibling);
+          break;
+        }
+      }
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
+      if (!dragging) return;
+      item.classList.remove("dragging"); box.classList.remove("sorting");
+      // swallow the click that follows a drag
+      const stop = (ev) => { ev.stopPropagation(); ev.preventDefault(); };
+      item.addEventListener("click", stop, { capture: true, once: true }); setTimeout(() => item.removeEventListener("click", stop, true), 50);
+      const after = [...box.querySelectorAll(itemSel)].map((x) => x.dataset.id);
+      if (after.join() !== before) onDrop(after);
+    };
+    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+  });
+}
+window.makeSortable = makeSortable;
+
+const naturalSort = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
+
+// Several clips at once: one reel each, or joined into one?
+function askHowToUseClips(files) {
+  let list = [...files].sort(naturalSort);
+  const render = () => {
+    $("#sheet").innerHTML = `<h2>You added ${list.length} clips</h2>
+      <p class="hint">Join them into one reel (in this order), or edit each one into its own reel. You can still reorder or leave clips out later in the editor.</p>
+      <ol class="clip-order" id="clipOrder" aria-label="Clip order. Drag to reorder.">${list.map((f, i) => `
+        <li data-id="${i}"><span class="grip" aria-hidden="true"></span><span class="n">${i + 1}</span>
+          <span class="nm">${esc(f.name)}</span><span class="sz">${(f.size / 1e6).toFixed(f.size > 1e8 ? 0 : 1)} MB</span>
+          <button class="ghost tiny" data-mv="-1" ${i === 0 ? "disabled" : ""} aria-label="Move ${esc(f.name)} earlier">↑</button>
+          <button class="ghost tiny" data-mv="1" ${i === list.length - 1 ? "disabled" : ""} aria-label="Move ${esc(f.name)} later">↓</button></li>`).join("")}</ol>
+      <label class="combine-name">Name <input type="text" id="combineName" maxlength="60" placeholder="${esc(list[0].name.replace(/\.[^.]+$/, ""))} + ${list.length - 1} more"></label>
+      <div class="foot"><button class="btn small light" data-close>Cancel</button><span class="spacer"></span>
+        <button class="btn small light" id="clipsSeparate">Make ${list.length} separate reels</button>
+        <button class="btn small" id="clipsCombine">Combine into one reel</button></div>`;
+    const box = $("#clipOrder");
+    makeSortable(box, "li", "y", (ids) => { const name = $("#combineName").value; list = ids.map((i) => list[Number(i)]); render(); $("#combineName").value = name; });
+    box.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-mv]"); if (!b) return;
+      const i = Number(b.closest("li").dataset.id), j = i + Number(b.dataset.mv);
+      const name = $("#combineName").value;
+      [list[i], list[j]] = [list[j], list[i]]; render(); $("#combineName").value = name;
+      $(`#clipOrder li[data-id="${j}"] [data-mv="${b.dataset.mv}"]`)?.focus();
+    });
+    $("#clipsSeparate").addEventListener("click", () => { closeModals(); uploadSeparately(list); });
+    $("#clipsCombine").addEventListener("click", () => { const name = $("#combineName").value.trim(); closeModals(); uploadCombined(list, name); });
+  };
+  render();
+  $("#sheetModal").classList.add("open");
+  $("#clipsCombine").focus();
+}
+
+function uploadCombined(files, name) {
+  const fd = new FormData();
+  files.forEach((f) => fd.append("clips", f));
+  fd.append("settings", JSON.stringify(S));
+  if (name) fd.append("name", name);
+  const tmp = { id: "upload-" + Date.now(), name: name || `${files.length} clips`, status: "uploading", stage: "Importing", progress: 0 };
+  jobs.unshift(tmp); renderJobs();
+  upload("/api/combined", fd, (p) => { tmp.progress = p; renderJobs(); })
+    .then(() => toast(`Joining ${files.length} clips into one reel…`))
+    .catch((err) => toast(errText(err)))
+    .finally(() => { jobs = jobs.filter((j) => j !== tmp); poll(); });
+}
+
 function uploadClips(files) {
   files = [...files].filter((f) => f.type.startsWith("video/") || VIDEO_RE.test(f.name));
   if (!files.length) { toast("Those don't look like video files."); return; }
+  if (files.length > 1) { askHowToUseClips(files); return; }
+  uploadSeparately(files);
+}
+function uploadSeparately(files) {
   const fd = new FormData();
   files.forEach((f) => fd.append("files", f));
   fd.append("settings", JSON.stringify(S));
@@ -240,7 +332,7 @@ function jobHTML(j) {
     : `<span>${active ? "…" : ""}</span>`;
   let actions = "";
   if (j.status === "done") {
-    const canEditor = j.kind !== "vlog" && j.has_words && j.can_edit;
+    const canEditor = j.kind !== "vlog" && (j.has_words || j.clips_count) && j.can_edit;
     actions = `
       <button class="btn small" data-act="photos" title="Adds the reel to the Photos app; with iCloud Photos it shows up on your iPhone">Add to Photos</button>
       ${canEditor ? `<button class="btn small light" data-act="editor" title="Timeline with a live preview: tap words to cut, drag to trim">Edit</button>` : ""}
@@ -254,7 +346,7 @@ function jobHTML(j) {
       </div></details>`;
   } else if (j.status === "queued" || j.status === "working") actions = `<button class="ghost" data-act="cancel">Cancel</button>`;
   else if (j.status === "error" || j.status === "cancelled") actions = `${j.can_edit ? `<button class="btn small light" data-act="rerender">Try again</button>` : ""}<button class="ghost" data-act="remove">Remove</button>`;
-  const tags = (j.kind === "vlog" ? `<span class="tag">vlog</span>` : "") + (j.auto ? `<span class="tag" title="Picked up from your auto-edit folder">auto</span>` : "");
+  const tags = (j.kind === "vlog" ? `<span class="tag">vlog</span>` : "") + (j.clips_count ? `<span class="tag" title="Joined from ${j.clips_count} clips">${j.clips_count} clips</span>` : "") + (j.auto ? `<span class="tag" title="Picked up from your auto-edit folder">auto</span>` : "");
   return `<article class="job" data-id="${j.id}">
     <div class="thumb">${thumb}</div>
     <div><h3>${esc(j.name)}${tags}</h3><div class="meta">${esc(meta)}</div>

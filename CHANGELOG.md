@@ -1,4 +1,7 @@
 # Changes
 
+## 2.2.0 (2026-11-30)
+Combine clips: drop several videos at once and join them into one reel. In the editor each clip has its own color, and you can drag clips to reorder them or leave one out.
+
 ## 2.1.0 (2026-11-30)
 Reel Studio now updates itself. New versions download in the background and install with one click.

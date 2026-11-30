@@ -160,16 +160,22 @@ def public(job):
     j["can_edit"] = sources_exist(job)
     j["auto"] = job.get("owned") is False
     j["max_length"] = (job.get("settings") or {}).get("max_length", 0)
+    j["clips_count"] = len(job.get("parts") or [])
     return j
 
 
 def sources_exist(job):
+    if job.get("parts"):
+        # the joined file can always be rebuilt from the evened-out clips (or the originals, before that)
+        return all((p_.get("norm") and os.path.exists(p_["norm"])) or (p_.get("src") and os.path.exists(p_["src"]))
+                   for p_ in parts_on(job))
     srcs = [job.get("src")] + list(job.get("clips") or [])
     return all(p and os.path.exists(p) for p in srcs)
 
 
 SAVED_FIELDS = ("id", "kind", "name", "src", "clips", "owned", "watch", "settings", "status", "stage", "progress",
-                "error", "created", "finished", "elapsed", "result", "words", "edited_text", "edits", "fixed")
+                "error", "created", "finished", "elapsed", "result", "words", "edited_text", "edits", "fixed",
+                "parts", "canvas", "src_duration", "arranged")
 
 
 def save_jobs():
@@ -308,6 +314,15 @@ def worker():
 
             def keep_words(ws):
                 job["words"] = [[w.text, w.s, w.e] for w in ws]
+                if job.get("parts"):
+                    split_words_into_parts(job, job["words"])
+
+            if job.get("parts"):
+                prepare_combined(job, prog)
+                outer = prog
+
+                def prog(label, frac, outer=outer):  # the edit itself fills the rest of the bar
+                    outer(label, 0.2 + 0.8 * frac)
 
             out_dir = s.get("output_dir") or DEFAULT_OUT
             if job.get("kind") == "vlog":
@@ -718,6 +733,226 @@ def create_vlog():
     return jsonify(public(job))
 
 
+# ---------------------------------------------------------------- combined reels (several clips -> one reel)
+# A combined job keeps every clip as its own "part": a copy evened out to a shared size (norm), its own words
+# (times local to the clip) and its own editor cuts. The joined source file and the job's word list are built
+# from the parts that are switched on, in their current order, so clips can be reordered or left out at any time
+# without transcribing again.
+
+def job_files(job):
+    files = [job.get("src")] + list(job.get("clips") or [])
+    for p_ in job.get("parts") or []:
+        files += [p_.get("src"), p_.get("norm"), p_.get("thumb")]
+    return [f for f in files if f]
+
+
+def parts_on(job):
+    return [p_ for p_ in job.get("parts") or [] if not p_.get("off")]
+
+
+def part_bounds(job):
+    """[(part, start, end, first_word_index)] for the clips that are on, in order."""
+    out, t, wi = [], 0.0, 0
+    for p_ in parts_on(job):
+        out.append((p_, t, t + p_["dur"], wi))
+        t += p_["dur"]
+        wi += len(p_.get("words") or [])
+    return out
+
+
+def split_words_into_parts(job, words):
+    """After the first transcription of the joined clips: give each clip its own words."""
+    bounds = part_bounds(job)
+    for p_, a, b, _ in bounds:
+        p_["words"], p_["edits"] = [], {"drop": [], "keep": [], "fixed": {}}
+    for w in words:
+        text, s, e = w
+        for p_, a, b, _ in bounds:
+            if s < b - 1e-6 or p_ is bounds[-1][0]:
+                p_["words"].append([text, round(max(0.0, s - a), 3), round(min(p_["dur"], max(e - a, s - a + 0.01)), 3)])
+                break
+
+
+def split_edits_into_parts(job, edits, fixed):
+    """Global editor cuts (word numbers) -> each clip's own list, so they survive reordering."""
+    for p_, a, b, wi in part_bounds(job):
+        n = len(p_.get("words") or [])
+        rng = range(wi, wi + n)
+        p_["edits"] = {
+            "drop": [i - wi for i in edits.get("drop", []) if i in rng],
+            "keep": [i - wi for i in edits.get("keep", []) if i in rng],
+            "fixed": {str(int(k) - wi): v for k, v in (fixed or {}).items() if int(k) in rng},
+        }
+
+
+def rebuild_from_parts(job):
+    """The job's word list and editor cuts, from its clips' (in the current order)."""
+    words, drop, keep, fixed = [], [], [], {}
+    for p_, a, b, wi in part_bounds(job):
+        for text, s, e in p_.get("words") or []:
+            words.append([text, round(s + a, 3), round(e + a, 3)])
+        pe = p_.get("edits") or {}
+        drop += [i + wi for i in pe.get("drop", [])]
+        keep += [i + wi for i in pe.get("keep", [])]
+        fixed.update({str(int(k) + wi): v for k, v in (pe.get("fixed") or {}).items()})
+    job["words"] = words
+    job["edits"] = {"drop": sorted(drop), "keep": sorted(keep)}
+    job["fixed"] = fixed
+    job["src_duration"] = round(sum(p_["dur"] for p_ in parts_on(job)), 3)
+    job["_disp"] = None
+
+
+def prepare_combined(job, prog):
+    """Even out any clips not done yet, then join the ones that are on. prog(label, 0..1)."""
+    parts = job["parts"]
+    todo = [p_ for p_ in parts if not (p_.get("norm") and os.path.exists(p_["norm"]))]
+    if todo:
+        infos = []
+        for k, p_ in enumerate(parts):
+            if p_.get("info"):
+                infos.append(p_["info"])
+                continue
+            try:
+                info = engine.probe(p_["src"])
+            except engine.EditError as e:
+                raise engine.EditError(f"Clip {k + 1} ({p_['name']}): {e}") from None
+            p_["info"] = {k_: info[k_] for k_ in ("duration", "width", "height", "has_audio", "hdr")}
+            infos.append(p_["info"])
+        if not job.get("canvas"):
+            W, H, _ = engine.clip_layout(infos, job["settings"].get("frame", "crop"))
+            job["canvas"] = [W, H]
+        W, H = job["canvas"]
+        total = sum(p_["info"]["duration"] for p_ in todo) or 1
+        done = 0.0
+        for p_ in todo:
+            if not p_.get("src") or not os.path.exists(p_["src"]):
+                raise engine.EditError(f"The clip {p_['name']} has been cleared. Drop the clips in again.")
+            portrait_canvas = H >= W
+            info = p_["info"]
+            if (info["height"] >= info["width"]) == portrait_canvas:
+                blur = abs((info["width"] / info["height"]) / (W / H) - 1) > 0.45
+            elif portrait_canvas:
+                blur = job["settings"].get("frame") == "blur"
+            else:
+                blur = True
+            norm = os.path.join(UPLOADS, f"{job['id']}_{p_['id']}.mkv")
+            d = info["duration"]
+            p_["dur"] = engine.normalize_clip(
+                p_["src"], info, W, H, blur, norm, job["cancel"],
+                lambda f, base=done, d=d: prog(f"Joining your clips ({len(parts)})", 0.2 * min(1, (base + f * d) / total)))
+            p_["norm"] = norm
+            done += d
+            if job.get("owned", True):
+                _rm(p_["src"])  # the evened-out copy is all that's needed from here on
+                p_["src"] = None
+    on = parts_on(job)
+    if not on:
+        raise engine.EditError("All the clips are switched off. Turn at least one back on.")
+    if not (job.get("src") and os.path.exists(job["src"])):
+        prog("Joining your clips", 0.2)
+        engine.concat_parts([p_["norm"] for p_ in on], job["src"], job["cancel"])
+    job["src_duration"] = round(sum(p_["dur"] for p_ in on), 3)
+
+
+@app.post("/api/combined")
+def create_combined():
+    """Several clips (in order) -> one reel."""
+    try:
+        raw = json.loads(request.form.get("settings") or "{}")
+    except Exception:
+        raw = {}
+    s = clean_settings(raw)
+    save_settings(s)
+    files = request.files.getlist("clips")
+    if len(files) < 2:
+        return jsonify(error="Add at least two clips to combine."), 400
+    if len(files) > 40:
+        return jsonify(error="That's a lot of clips. Combine up to 40 at a time."), 400
+    jid = uuid.uuid4().hex[:10]
+    parts = []
+    for k, f in enumerate(files):
+        fname = os.path.basename(f.filename or f"clip{k + 1}.mp4")
+        dest = os.path.join(UPLOADS, f"{jid}_p{k:02d}_{fname}")
+        f.save(dest)
+        parts.append(dict(id=f"p{k:02d}", name=os.path.splitext(fname)[0][:60], src=dest, norm=None, dur=0.0,
+                          words=None, edits={"drop": [], "keep": [], "fixed": {}}))
+    name = (request.form.get("name") or "").strip()[:60] or f"{parts[0]['name']} + {len(parts) - 1} more"
+    job = add_job(os.path.join(UPLOADS, f"{jid}_joined.mp4"), s, jid=jid, name=name, kind="reel", save=False)
+    job["parts"] = parts
+    save_jobs()
+    return jsonify(public(job))
+
+
+def public_parts(job):
+    out = []
+    for p_, a, b, wi in part_bounds(job):
+        out.append(dict(id=p_["id"], name=p_["name"], start=round(a, 3), end=round(b, 3), off=False,
+                        words=[wi, wi + len(p_.get("words") or [])]))
+    for p_ in job.get("parts") or []:
+        if p_.get("off"):
+            out.append(dict(id=p_["id"], name=p_["name"], dur=round(p_.get("dur", 0), 3), off=True))
+    return out
+
+
+@app.get("/api/jobs/<jid>/parts/<pid>/thumb")
+def part_thumb(jid, pid):
+    job = jobs.get(jid) or abort(404)
+    p_ = next((x for x in job.get("parts") or [] if x["id"] == pid), None) or abort(404)
+    th = p_.get("thumb")
+    if not (th and os.path.exists(th)):
+        if not (p_.get("norm") and os.path.exists(p_["norm"])):
+            abort(404)
+        th = os.path.join(UPLOADS, f"{jid}_{pid}.jpg")
+        # a little filmstrip: six frames from across the clip
+        d = max(0.5, p_.get("dur", 1))
+        subprocess.run([engine.ffmpeg(), "-y", "-v", "error", "-i", p_["norm"], "-frames:v", "1",
+                        "-vf", f"fps={6 / d:.5f},scale=-2:150,tile=6x1", "-q:v", "5", th], capture_output=True)
+        if not os.path.exists(th):
+            abort(404)
+        p_["thumb"] = th
+    r = send_file(th, mimetype="image/jpeg")
+    r.headers["Cache-Control"] = "max-age=3600"
+    return r
+
+
+@app.post("/api/jobs/<jid>/arrange")
+def arrange(jid):
+    """Reorder clips, or switch some off, from the editor. Keeps every cut made so far."""
+    job = jobs.get(jid) or abort(404)
+    if not job.get("parts"):
+        return jsonify(error="This reel was made from a single clip."), 400
+    if job["status"] in ("queued", "working"):
+        return jsonify(error="Wait for this reel to finish, then rearrange it."), 409
+    body = request.get_json(force=True, silent=True) or {}
+    ids = [p_["id"] for p_ in job["parts"]]
+    order_ = [i for i in body.get("order") or [] if i in ids]
+    if sorted(order_) != sorted(ids):
+        return jsonify(error="That arrangement doesn't match this reel's clips."), 400
+    off = {i for i in body.get("off") or [] if i in ids}
+    if len(off) == len(ids):
+        return jsonify(error="Keep at least one clip in the reel."), 400
+    missing = [p_["name"] for p_ in job["parts"] if p_["id"] not in off and not (p_.get("norm") and os.path.exists(p_["norm"]))]
+    if missing:
+        return jsonify(error="Some of the clips have been cleared, so this reel can't be rearranged any more."), 409
+    edits, fixed = _clean_edits(body)
+    split_edits_into_parts(job, edits, fixed)
+    by_id = {p_["id"]: p_ for p_ in job["parts"]}
+    job["parts"] = [by_id[i] for i in order_]
+    for p_ in job["parts"]:
+        p_["off"] = p_["id"] in off
+    rebuild_from_parts(job)
+    try:
+        engine.concat_parts([p_["norm"] for p_ in parts_on(job)], job["src"])
+    except Exception as e:
+        log(f"arrange {jid} failed: {e!r}")
+        return jsonify(error="Couldn't rearrange the clips. Try again."), 500
+    job["arranged"] = job.get("arranged", 0) + 1
+    save_jobs()
+    settings = dict(job.get("settings") or {})
+    settings.update({k: v for k, v in (body.get("settings") or {}).items() if k in STYLE_KEYS + ("hook_text",)})
+    return jsonify(_editor_state(job, clean_settings(settings)))
+
+
 @app.get("/api/jobs")
 def list_jobs():
     return jsonify([public(jobs[i]) for i in order if i in jobs])
@@ -749,13 +984,14 @@ def _editor_state(job, settings=None, edits=None, fixed=None):
     edits = edits if edits is not None else (job.get("edits") or {})
     probe_job = dict(job, fixed=fixed if fixed is not None else job.get("fixed"))
     ws = job_words(probe_job)
-    D = (job.get("result") or {}).get("source_duration") or (ws[-1].e + 0.5 if ws else 0)
+    D = job.get("src_duration") or (job.get("result") or {}).get("source_duration") or (ws[-1].e + 0.5 if ws else 0)
     plan = engine.plan_edit(ws, D, s, edits)
     return dict(words=[[w.text.strip(), round(w.s, 3), round(w.e, 3)] for w in ws], why=plan["why"],
                 segs=[[round(a, 3), round(b, 3)] for a, b in plan["segs"]], duration=round(plan["duration"], 2),
                 source_duration=round(D, 2), over_target=plan["over_target"], tightened=plan["tightened"],
                 max_length=s.get("max_length", 0), edits=edits, fixed=probe_job.get("fixed") or {},
-                kind=job.get("kind", "reel"), settings={k: s.get(k) for k in STYLE_KEYS + ("hook_text",)})
+                kind=job.get("kind", "reel"), settings={k: s.get(k) for k in STYLE_KEYS + ("hook_text",)},
+                parts=public_parts(job) if job.get("parts") else None, arranged=job.get("arranged", 0))
 
 
 def _clean_edits(body):
@@ -780,8 +1016,10 @@ def _clean_edits(body):
 @app.get("/api/jobs/<jid>/editor")
 def editor_data(jid):
     job = jobs.get(jid) or abort(404)
-    if not job.get("words"):
+    if not job.get("words") and not job.get("parts"):
         return jsonify(error="This reel doesn't have a transcript to edit yet."), 409
+    if job.get("parts") and not (job.get("src") and os.path.exists(job["src"])):
+        return jsonify(error="Wait for this reel to finish, then open the editor."), 409
     return jsonify(_editor_state(job))
 
 
@@ -833,7 +1071,7 @@ def remove(jid):
         if jid in order:
             order.remove(jid)
     if job.get("owned", True):
-        for p_ in [job.get("src")] + list(job.get("clips") or []):
+        for p_ in job_files(job):
             threading.Timer(2.0, _rm, args=(p_,)).start()
     save_jobs()
     return jsonify(ok=True)
@@ -1113,9 +1351,8 @@ def cleanup_old_uploads():
     referenced = set()
     for j in jobs.values():
         if j.get("owned", True):
-            for p_ in [j.get("src")] + list(j.get("clips") or []):
-                if p_:
-                    referenced.add(os.path.abspath(p_))
+            for p_ in job_files(j):
+                referenced.add(os.path.abspath(p_))
     cutoff = time.time() - KEEP_SOURCES_DAYS * 86400
     for f in os.listdir(UPLOADS):
         p = os.path.abspath(os.path.join(UPLOADS, f))
